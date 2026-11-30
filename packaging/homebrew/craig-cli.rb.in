@@ -1,20 +1,20 @@
-# Candidate for hallsamuel90/homebrew-tap/Formula/craig.rb. Not published.
+# Candidate for hallsamuel90/homebrew-tap/Formula/craig-cli.rb. Not published.
 # Unnotarized preview: ad-hoc signatures do not establish publisher identity.
-class Craig < Formula
+class CraigCli < Formula
   desc "Local control plane for coding agents"
   homepage "https://craig-cli.com"
-  version "@VERSION@"
   url "@URL@"
+  version "@VERSION@"
   sha256 "@SHA256@"
   license "MIT"
 
+  depends_on arch: :arm64
   depends_on :macos
   # Embedded Node has a 13.5 deployment minimum; avoid unsupported earlier Macs.
   # Use a conservative major-version bound until older hosts are qualified.
   on_macos do
     depends_on macos: :sonoma
   end
-  depends_on arch: :arm64
 
   def install
     bin.install "craig"
@@ -26,7 +26,7 @@ class Craig < Formula
       Check the release signing policy before installation. In an unnotarized
       preview, ad-hoc signatures are not Developer ID signing or notarization.
       See the Craig preview guide before accepting a Gatekeeper exception.
-      Updates: brew upgrade hallsamuel90/tap/craig, then restart Craig manually.
+      Updates: brew upgrade hallsamuel90/tap/craig-cli, then restart Craig manually.
     EOS
   end
 
