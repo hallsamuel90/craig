@@ -48,16 +48,25 @@ export function verifyCombinedDestination(tag, commit, names, remote) {
   assert.ok(!remote.assets.some((asset) => names.includes(asset.name)), "Release already contains a candidate asset or SHA256SUMS; cannot overwrite");
 }
 
-function getTap(gh) {
-  const commit = JSON.parse(gh(["api", `repos/${tapRepository}/commits/main`])).sha;
+async function getPublicTap() {
+  // The Actions token is scoped to the Craig repository. Read this public
+  // tap without sending the token to a different repository.
+  async function get(route) {
+    const response = await fetch(`https://api.github.com/repos/${tapRepository}/${route}`, {
+      redirect: "error", signal: AbortSignal.timeout(15000), headers: { accept: "application/vnd.github+json" },
+    });
+    if (!response.ok) throw new Error(`Public tap lookup failed: HTTP ${response.status}`);
+    return response.json();
+  }
+  const { sha: commit } = await get("commits/main");
   assert.match(commit, sha);
-  const result = JSON.parse(gh(["api", `repos/${tapRepository}/contents/Formula/craig.rb?ref=${commit}`]));
+  const result = await get(`contents/Formula/craig.rb?ref=${commit}`);
   assert.equal(result.type, "file");
   assert.equal(result.encoding, "base64");
   return { commit, bytes: Buffer.from(result.content, "base64") };
 }
 
-export function prepareCombined({ args, root, renderFormula, validatePolicy, remoteTarget }) {
+export async function prepareCombined({ args, root, renderFormula, validatePolicy, remoteTarget, tapSource = getPublicTap }) {
   const [policy, tag, mac, linux, destination, ...extra] = args;
   const version = stableTag.exec(tag ?? "")?.[1];
   if (!version || !["unnotarized-preview", "notarized"].includes(policy) || !mac || !linux || !destination || extra.length) {
@@ -86,9 +95,12 @@ export function prepareCombined({ args, root, renderFormula, validatePolicy, rem
   const assets = [...candidates.map(({ name, sha256 }) => ({ name, sha256 })), { name: "SHA256SUMS", sha256: digest(sums) }];
   const gh = (commandArgs) => run("gh", commandArgs);
   verifyCombinedDestination(tag, commit, assets.map(({ name }) => name), remoteTarget(gh, tag));
-  const tap = getTap(gh);
+  const tap = await tapSource();
+  assert.match(tap.commit, sha);
   const currentVersion = tap.bytes.toString("utf8").match(/^ {2}version "(\d+\.\d+\.\d+)"$/m)?.[1];
   assert.ok(currentVersion && versionOrder(version, currentVersion) > 0, "Tap proposal must upgrade the current version");
+  // Recheck after the independent tap lookup, before emitting review material.
+  verifyCombinedDestination(tag, commit, assets.map(({ name }) => name), remoteTarget(gh, tag));
   const formula = renderFormula(readFileSync(path.join(root, "packaging/homebrew/craig.rb.in"), "utf8"), version,
     `https://github.com/hallsamuel90/craig/releases/download/${encodeURIComponent(tag)}/${candidates[0].name}`, candidates[0].sha256);
   mkdirSync(path.dirname(directory), { recursive: true });

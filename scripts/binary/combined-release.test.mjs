@@ -47,7 +47,7 @@ test("combined destination refuses an earlier version and any prior checksum or 
   for (const name of names) assert.throws(() => verifyCombinedDestination(tag, commit, names, { ...remote, assets: [{ name }] }), /cannot overwrite/);
 });
 
-test("assembly produces exact reviewed archive bytes, full checksums, and an applyable tap upgrade", (t) => {
+test("assembly produces exact reviewed archive bytes, full checksums, and an applyable tap upgrade", async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "craig-combined-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const root = path.join(dir, "checkout");
@@ -73,24 +73,14 @@ test("assembly produces exact reviewed archive bytes, full checksums, and an app
     writeFileSync(path.join(folder, `audit-${target}.json`), JSON.stringify(receipt));
   }
   const baseFormula = renderFormula(template, "0.23.0", "https://github.com/hallsamuel90/craig/releases/download/craig-cli%400.23.0/craig-0.23.0-darwin-arm64.tar.gz", "e".repeat(64));
-  const bin = path.join(dir, "bin");
-  mkdirSync(bin);
-  const executable = path.join(bin, "gh");
-  writeFileSync(executable, `#!/bin/sh
-case "$2" in
-  */commits/main) printf '%s' '{"sha":"${commit}"}' ;;
-  */contents/Formula/craig.rb*) printf '%s' '${JSON.stringify({ type: "file", encoding: "base64", content: Buffer.from(baseFormula).toString("base64") })}' ;;
-  *) exit 9 ;;
-esac
-`, { mode: 0o700 });
-  const original = process.env.PATH;
-  process.env.PATH = `${bin}:${original}`;
-  t.after(() => { process.env.PATH = original; });
   const output = path.join(dir, "combined");
   const options = { args: [policy, tag, ...buildPaths, output], root, validatePolicy, renderFormula,
-    remoteTarget: () => ({ tag, tagCommit: head, assets: [] }) };
-  prepareCombined(options);
-  assert.throws(() => prepareCombined(options), /already exists/);
+    remoteTarget: () => ({ tag, tagCommit: head, assets: [] }), tapSource: async () => ({ commit, bytes: Buffer.from(baseFormula) }) };
+  let checks = 0;
+  await assert.rejects(prepareCombined({ ...options, remoteTarget: () => ({ tag, tagCommit: head,
+    assets: checks++ === 0 ? [] : [{ name: "SHA256SUMS" }] }) }), /cannot overwrite/);
+  await prepareCombined(options);
+  await assert.rejects(prepareCombined(options), /already exists/);
   const read = (name, encoding) => readFileSync(path.join(output, name), encoding);
   const plan = JSON.parse(read("release-assets.json"));
   assert.equal(plan.enabled, false);

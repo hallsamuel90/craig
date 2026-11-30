@@ -34,7 +34,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   const args = process.argv.slice(2);
   if (args[0] === "--combined") {
     const { releaseTarget } = await import("./attach-release.mjs");
-    prepareCombined({ args: args.slice(1), root: path.resolve(import.meta.dirname, "../.."), renderFormula, validatePolicy, remoteTarget: releaseTarget });
+    await prepareCombined({ args: args.slice(1), root: path.resolve(import.meta.dirname, "../.."), renderFormula, validatePolicy, remoteTarget: releaseTarget });
   } else {
     if (args.length && (args.length !== 2 || args[0] !== "--policy" || !["notarized", "unnotarized-preview"].includes(args[1]))) throw new Error("Use --policy unnotarized-preview or --policy notarized");
     const policy = args[1] ?? "notarized";

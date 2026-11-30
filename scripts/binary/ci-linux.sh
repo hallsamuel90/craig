@@ -10,6 +10,16 @@ npm install --prefix "$HOME/pnpm" --no-audit --no-fund pnpm@10.7.1
 export PATH="$HOME/pnpm/node_modules/.bin:$PATH"
 export LC_ALL=C.UTF-8
 pnpm install --frozen-lockfile
+# Require the standard release gates on the pinned distro for exact-tag candidates.
+if [[ ${FULL_GATES:-false} = true ]]; then
+  pnpm test
+  pnpm typecheck
+  pnpm lint
+  pnpm build
+  pnpm build:npm
+  pnpm package:audit
+  pnpm package:smoke
+fi
 pnpm binary:test
 pnpm build:binary
 cp dist/binary/build.json /tmp/craig-first-linux-build.json

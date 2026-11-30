@@ -105,10 +105,12 @@ jobs:
           BINARY_RELEASE_TAG: ${{ inputs.release_tag }}
         run: GITHUB_SHA="$(git rev-parse HEAD)" node scripts/binary/release-source.mjs --verify
       - name: Build, audit and smoke on pinned native Debian 12 x64
+        env:
+          FULL_GATES: ${{ inputs.release_tag != '' }}
         run: |
           image="$(node -p "require('./scripts/binary/toolchain-linux-x64.json').image")"
           docker run --rm --init --platform linux/amd64 \
-            --user "$(id -u):$(id -g)" --env HOME=/tmp/craig-build-home --env CI=true \
+            --user "$(id -u):$(id -g)" --env HOME=/tmp/craig-build-home --env CI=true --env FULL_GATES \
             --mount "type=bind,source=$PWD,target=/opt/craig-standalone-checkout" --workdir /opt/craig-standalone-checkout \
             "$image" bash -euo pipefail scripts/binary/ci-linux.sh
       - uses: actions/upload-artifact@v4

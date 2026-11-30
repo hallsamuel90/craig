@@ -17,7 +17,7 @@ export function auditResource(name, bytes, target = hostTarget) {
   // The verified upstream Node runtime itself contains public release-builder
   // diagnostic paths. Permit only the exact pinned inventory, only in the binary;
   // never exempt Craig's JS, native addon, manifest or additional build paths.
-  const upstreamRuntimePathInventory = name === "craig" ? targetConfig(target).upstreamRuntimePathInventorySha256 : undefined;
+  const upstreamRuntimePathInventory = name === "craig" && privatePaths.length > 0 ? targetConfig(target).upstreamRuntimePathInventorySha256 : undefined;
   if ((name !== "craig" && /sourceMappingURL/.test(content))
       || (privatePaths.length > 0 && (name !== "craig" || digest(JSON.stringify([...new Set(privatePaths)].sort())) !== upstreamRuntimePathInventory))) {
     throw new Error(`Denied source map or private path in ${name}`);

@@ -74,8 +74,9 @@ Linux stores extracted resources under
 `${XDG_CACHE_HOME:-$HOME/.cache}/craig/runtime-v1`. An unset, empty or relative
 `XDG_CACHE_HOME` falls back to `$HOME/.cache`. An absolute override must have
 safe ancestors and an owner-controlled cache root, and cannot contain symlinks,
-dot components or writable shared directories. Craig creates private managed
-subdirectories. The cache lives on a filesystem that allows the extracted native
+dot components or non-sticky, writable shared ancestors. A root-owned sticky
+ancestor such as `/tmp` may be traversed but cannot be the cache root. Craig
+creates private managed subdirectories. The cache lives on a filesystem that allows the extracted native
 addon to be mapped for execution. macOS keeps
 `~/Library/Caches/craig/runtime-v1` without change. For either target, verified
 immutable generations, locking, live PID leases, repair and prune behavior stay
@@ -120,7 +121,8 @@ applies to the one Mac only.
 After independent implementation review and merge, let Changesets publish the
 new npm version and wait for its exact stable GitHub tag. Dispatch
 `binary-build.yml` from the reviewed source with that new `release_tag` and the
-explicit `unnotarized-preview` policy. Both platform jobs must pass. The
+explicit `unnotarized-preview` policy. Both platform jobs must pass their native checks and the seven standard
+source/package gates. The
 read-only assembly job downloads the exact archives and native audit receipts
 from those jobs and emits one **craig-combined-review-candidate** artifact
 containing:
@@ -141,7 +143,8 @@ pnpm binary:release:prepare --combined unnotarized-preview \
 The two input directories must contain their own archive, single-platform
 `SHA256SUMS` and appropriate `audit-darwin-arm64.json` or `audit-linux-x64.json`.
 They are evidence from native hosts, not a substitute for the native audits.
-The assembler reads the public release and tap using `gh`. It cannot publish.
+The assembler reads the public release using `gh` and the public tap over
+unauthenticated HTTPS. It cannot publish.
 It rejects 0.23.0 and earlier, a moved tag, and any pre-existing target asset or
 `SHA256SUMS` at the chosen new tag. Keep the existing macOS archive and sums
 untouched. The legacy single-target uploader cannot accept a combined plan.
