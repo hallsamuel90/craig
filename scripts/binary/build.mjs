@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -8,29 +9,51 @@ import { runtimeBuildDefinitions } from "../runtime-identity.mjs";
 import { prepareGhostty } from "../prepare-ghostty.mjs";
 import { archiveFiles, auditDistribution, auditResource, digest, makePayload, manifestOf } from "./artifact.mjs";
 
+import { targetConfig } from "./targets.mjs";
+import { inspectElf, versionOrder } from "./linux-elf.mjs";
+import { linuxNanInputs, linuxPtyInputs, nativeInputDigest } from "./native-inputs.mjs";
+
 const root = path.resolve(import.meta.dirname, "../..");
-const config = JSON.parse(readFileSync(new URL("./toolchain.json", import.meta.url)));
+const config = targetConfig();
+const linux = config.target === "linux-x64";
 const allowlist = JSON.parse(readFileSync(new URL("./payload-allowlist.json", import.meta.url)));
 const args = process.argv.slice(2);
 if (args.length && (args.length !== 2 || args[0] !== "--sign-identity" || !args[1])) throw new Error("Usage: build.mjs [--sign-identity <Developer ID identity>]");
 const signingIdentity = args[1] ?? "-";
+if (linux && args.length) throw new Error("Developer ID signing is macOS-only");
 const output = path.join(root, ".craig/binary-build");
 const capture = (file, args, options = {}) => execFileSync(file, args, { cwd: root, encoding: "utf8", ...options }).trim();
 const run = (file, args, options = {}) => execFileSync(file, args, { cwd: root, stdio: "inherit", ...options });
-if (`${process.platform}-${process.arch}` !== config.target) throw new Error(`Build on ${config.target}; cross-compilation is not supported`);
 if (process.versions.node !== config.buildNode) throw new Error(`Use pinned build-driver Node ${config.buildNode}`);
 if (capture("pnpm", ["--version"]) !== config.pnpm) throw new Error("Install the pinned pnpm version");
 if (esbuildVersion !== config.esbuild) throw new Error("Review the pinned esbuild version");
-const clang = capture("xcrun", ["clang", "--version"]).split("\n")[0];
-const sdk = capture("xcrun", ["--show-sdk-version"]);
-if (clang !== config.clang || sdk !== config.sdk) throw new Error(`Select the pinned Apple toolchain: ${config.clang}, SDK ${config.sdk}`);
+let compilerEvidence;
+if (linux) {
+  const compiler = capture("/usr/bin/g++-12", ["-dumpfullversion"]);
+  const binutils = capture("/usr/bin/readelf", ["--version"]).split("\n")[0];
+  const buildLibc = process.report.getReport().header.glibcVersionRuntime;
+  if (compiler !== config.compiler || capture("/usr/bin/gcc-12", ["-dumpfullversion"]) !== compiler
+      || binutils !== config.binutils || buildLibc !== config.buildLibc) throw new Error("Use the pinned Linux x64 build image");
+  compilerEvidence = { compiler, binutils, buildLibc, ptyInputsSha256: config.ptyInputsSha256, nanInputsSha256: config.nanInputsSha256 };
+} else {
+  const clang = capture("xcrun", ["clang", "--version"]).split("\n")[0];
+  const sdk = capture("xcrun", ["--show-sdk-version"]);
+  if (clang !== config.clang || sdk !== config.sdk) throw new Error(`Select the pinned Apple toolchain: ${config.clang}, SDK ${config.sdk}`);
+  compilerEvidence = { sdk, clang };
+}
 mkdirSync(path.join(output, "downloads"), { recursive: true });
 const archiveName = `node-v${config.node}-${config.target}.tar.gz`;
 const archivePath = path.join(output, "downloads", archiveName);
 if (!existsSync(archivePath)) {
-  const response = await fetch(`https://nodejs.org/dist/v${config.node}/${archiveName}`);
+  const response = await fetch(`https://nodejs.org/dist/v${config.node}/${archiveName}`, { redirect: "error", signal: AbortSignal.timeout(60000) });
   if (!response.ok) throw new Error(`Node download failed: HTTP ${response.status}`);
-  writeFileSync(archivePath, Buffer.from(await response.arrayBuffer()));
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (digest(bytes) !== config.nodeArchiveSha256) throw new Error("Downloaded Node checksum mismatch");
+  const temporary = `${archivePath}.${randomUUID()}`;
+  try {
+    writeFileSync(temporary, bytes, { flag: "wx" });
+    renameSync(temporary, archivePath);
+  } finally { rmSync(temporary, { force: true }); }
 }
 if (digest(readFileSync(archivePath)) !== config.nodeArchiveSha256) throw new Error("Downloaded Node checksum mismatch; remove the corrupt download and retry");
 // Always extract from the verified distribution, never trust a mutable cached Node.
@@ -65,31 +88,53 @@ const pty = packageSources.get("node_modules/node-pty");
 const native = path.join(output, "native/node-pty");
 rmSync(path.dirname(native), { recursive: true, force: true });
 mkdirSync(native, { recursive: true });
-for (const entry of ["src", "deps", "binding.gyp", "package.json"]) cpSync(path.join(pty, entry), path.join(native, entry), { recursive: true });
 const nan = resolvePackage("nan", pty);
 if (JSON.parse(readFileSync(path.join(nan, "package.json"))).version !== config.nan) throw new Error("Unexpected native header version");
-cpSync(nan, path.join(native, "node_modules/nan"), { recursive: true });
+if (linux) {
+  const headers = linuxNanInputs(nan);
+  if (nativeInputDigest(pty, linuxPtyInputs) !== config.ptyInputsSha256
+      || nativeInputDigest(nan, headers) !== config.nanInputsSha256) throw new Error("Unexpected Linux native source bytes");
+  for (const [source, dest, names] of [[pty, native, linuxPtyInputs], [nan, path.join(native, "node_modules/nan"), headers]]) {
+    for (const name of names) {
+      mkdirSync(path.dirname(path.join(dest, name)), { recursive: true });
+      cpSync(path.join(source, name), path.join(dest, name));
+    }
+  }
+} else {
+  for (const entry of ["src", "deps", "binding.gyp", "package.json"]) cpSync(path.join(pty, entry), path.join(native, entry), { recursive: true });
+  cpSync(nan, path.join(native, "node_modules/nan"), { recursive: true });
+}
 run(node, [path.join(npm, "node_modules/node-gyp/bin/node-gyp.js"), "rebuild", `--nodedir=${toolchain}`], {
   cwd: native,
-  env: { ...process.env, PATH: `${path.dirname(node)}:${process.env.PATH ?? ""}`,
+  env: { ...process.env, PATH: `${path.dirname(node)}:${linux ? "/usr/bin:/bin" : process.env.PATH ?? ""}`,
+    ...(linux ? { CC: "/usr/bin/gcc-12", CXX: "/usr/bin/g++-12", PYTHON: "/usr/bin/python3", AR: "/usr/bin/ar",
+      LDFLAGS: "", CPPFLAGS: "" } : {}),
     CXXFLAGS: `-g0 -ffile-prefix-map=${root}=. -fdebug-prefix-map=${root}=.`,
     CFLAGS: `-g0 -ffile-prefix-map=${root}=. -fdebug-prefix-map=${root}=.`,
   },
 });
 const addon = path.join(native, "build/Release/pty.node");
-run("/usr/bin/strip", ["-S", "-x", addon]);
-run("/usr/bin/codesign", ["--force", "--sign", signingIdentity, ...(signingIdentity === "-" ? [] : ["--timestamp", "--options", "runtime"]), addon]);
-if (signingIdentity !== "-") run("/usr/bin/codesign", ["--verify", "--strict", "-R", "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists", addon]);
-run(node, ["-e", "require(process.argv[1])", addon]);
-const linkage = capture("/usr/bin/otool", ["-L", addon]).split("\n").slice(1).map((line) => line.trim().split(" ")[0]);
-if (linkage.some((lib) => !lib.startsWith("/usr/lib/") && !lib.startsWith("/System/Library/"))) throw new Error("Unexpected native library linkage");
+let linkage;
+if (linux) {
+  run("/usr/bin/strip", ["--strip-unneeded", addon]);
+  const runtime = inspectElf(node, "runtime", config.maxGlibc);
+  const nativeAddon = inspectElf(addon, "addon", config.maxGlibc);
+  linkage = { runtime, nativeAddon, glibcFloor: [runtime.glibcFloor, nativeAddon.glibcFloor].sort(versionOrder).at(-1) };
+} else {
+  run("/usr/bin/strip", ["-S", "-x", addon]);
+  run("/usr/bin/codesign", ["--force", "--sign", signingIdentity, ...(signingIdentity === "-" ? [] : ["--timestamp", "--options", "runtime"]), addon]);
+  if (signingIdentity !== "-") run("/usr/bin/codesign", ["--verify", "--strict", "-R", "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists", addon]);
+  linkage = capture("/usr/bin/otool", ["-L", addon]).split("\n").slice(1).map((line) => line.trim().split(" ")[0]);
+  if (linkage.some((lib) => !lib.startsWith("/usr/lib/") && !lib.startsWith("/System/Library/"))) throw new Error("Unexpected native library linkage");
+}
+run(node, ["-e", "const pty = require(process.argv[1]); if (typeof pty.fork !== 'function') throw new Error('Unexpected PTY addon exports')", addon]);
 const pkg = JSON.parse(readFileSync(path.join(root, "packages/cli/package.json")));
 if (!/^\d+\.\d+\.\d+$/.test(pkg.version)) throw new Error("Standalone artifacts require an exact stable package version");
 const staging = path.join(output, "staging");
 rmSync(staging, { recursive: true, force: true });
 mkdirSync(staging, { recursive: true });
 await prepareGhostty();
-const runtimeDefinitions = await runtimeBuildDefinitions(root, { nodeAbi: config.nodeAbi, channel: "standalone", nativeAddon: addon });
+const runtimeDefinitions = await runtimeBuildDefinitions(root, { nodeAbi: config.nodeAbi, channel: "standalone", nativeAddon: addon, target: config.target });
 await build({ entryPoints: [path.join(root, "src/cli.ts")], outfile: path.join(staging, "cli.js"),
   platform: "node", format: "esm", target: "node26", bundle: true, minify: true, sourcemap: false,
   external: Object.keys(pkg.dependencies), define: { __CRAIG_VERSION__: JSON.stringify(pkg.version), ...runtimeDefinitions },
@@ -143,10 +188,10 @@ const metadata = { format: 1, version: pkg.version, target: config.target, node:
   nodeArchiveSha256: config.nodeArchiveSha256, nodeGyp: config.nodeGyp, nan: config.nan, pnpm: config.pnpm,
   bundledDependencies: { yaml: config.yaml }, esbuild: config.esbuild,
   upstreamRuntimePathInventorySha256: config.upstreamRuntimePathInventorySha256,
-  buildNode: config.buildNode, sdk, clang, linkage, payloadIdentity: payload.identity, commit: capture("git", ["rev-parse", "HEAD"]),
+  buildNode: config.buildNode, ...compilerEvidence, linkage, payloadIdentity: payload.identity, commit: capture("git", ["rev-parse", "HEAD"]),
   dirty: capture("git", ["status", "--porcelain"]).length > 0,
   dependencies: allowlist.map(({ path: location, name, version }) => ({ path: location, name, version })),
-  signing: signingIdentity === "-" ? "ad-hoc-development-only" : "developer-id", notarized: false,
+  signing: linux ? "unsigned-linux" : signingIdentity === "-" ? "ad-hoc-development-only" : "developer-id", notarized: linux ? null : false,
 };
 writeFileSync(path.join(staging, "build.json"), JSON.stringify(metadata));
 await build({ entryPoints: [path.join(root, "scripts/binary/bootstrap.cjs")], outfile: path.join(staging, "bootstrap.cjs"),
@@ -160,17 +205,21 @@ writeFileSync(path.join(staging, "sea.json"), JSON.stringify({ main: "bootstrap.
 }));
 run(node, ["--build-sea", "sea.json"], { cwd: staging });
 chmodSync(binary, 0o755);
-const entitlements = path.join(staging, "node-entitlements.plist");
-if (signingIdentity !== "-") {
-  // Preserve the checksummed upstream runtime's JIT/hardened-runtime policy.
-  const plist = capture("/usr/bin/codesign", ["--display", "--entitlements", ":-", node]);
-  if (!plist.includes("<plist")) throw new Error("Review upstream Node entitlements before Developer ID signing");
-  writeFileSync(entitlements, plist);
+if (!linux) {
+  const entitlements = path.join(staging, "node-entitlements.plist");
+  if (signingIdentity !== "-") {
+    // Preserve the checksummed upstream runtime's JIT/hardened-runtime policy.
+    const plist = capture("/usr/bin/codesign", ["--display", "--entitlements", ":-", node]);
+    if (!plist.includes("<plist")) throw new Error("Review upstream Node entitlements before Developer ID signing");
+    writeFileSync(entitlements, plist);
+  }
+  run("/usr/bin/codesign", ["--force", "--sign", signingIdentity,
+    ...(signingIdentity === "-" ? [] : ["--timestamp", "--options", "runtime", "--entitlements", entitlements]), binary]);
+  run("/usr/bin/codesign", ["--verify", "--strict", binary]);
+  if (signingIdentity !== "-") run("/usr/bin/codesign", ["--verify", "--strict", "-R", "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists", binary]);
+} else if (JSON.stringify(inspectElf(binary, "runtime", config.maxGlibc)) !== JSON.stringify(linkage.runtime)) {
+  throw new Error("SEA construction changed upstream ELF linkage");
 }
-run("/usr/bin/codesign", ["--force", "--sign", signingIdentity,
-  ...(signingIdentity === "-" ? [] : ["--timestamp", "--options", "runtime", "--entitlements", entitlements]), binary]);
-run("/usr/bin/codesign", ["--verify", "--strict", binary]);
-if (signingIdentity !== "-") run("/usr/bin/codesign", ["--verify", "--strict", "-R", "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists", binary]);
 auditResource("craig", readFileSync(binary));
 const distribution = [
   { path: "craig", bytes: readFileSync(binary), mode: 0o755 },

@@ -1,0 +1,20 @@
+{
+  "node": "26.13.0",
+  "buildNode": "24.12.0",
+  "nodeArchiveSha256": "5848553868b402d3fabb5b09270649977780a390f832155721025a08b5104455",
+  "nodeAbi": "147",
+  "nodeGyp": "12.4.0",
+  "nan": "2.28.0",
+  "yaml": "2.9.0",
+  "esbuild": "0.28.1",
+  "pnpm": "10.7.1",
+  "target": "linux-x64",
+  "upstreamRuntimePathInventorySha256": "bd6d5b110dd9ea2061735c9864024193540f4475ef787d0f9232b1b4e006b498",
+  "image": "node@sha256:d318ba50c09fe519ec81396723ef353d5eed7b5be0f1c46779b4cbaf4f70cbd9",
+  "compiler": "12.2.0",
+  "binutils": "GNU readelf (GNU Binutils for Debian) 2.40",
+  "buildLibc": "2.36",
+  "maxGlibc": "2.36",
+  "ptyInputsSha256": "d54417b223bfdf71cd4bdfd9cd9f1c6dc54e42aa1d8af6ba22fb7bd72436e981",
+  "nanInputsSha256": "d05578793ca6635597b631187d218bcd373a2c8ec174d3cd4ccbfc5cc1f4277b"
+}

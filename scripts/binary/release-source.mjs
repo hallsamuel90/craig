@@ -29,6 +29,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const target = releaseTarget((args) => run("gh", args), tag);
     // Most main pushes retain the previous npm version/tag. Do not retrofit a
     // binary built from newer source onto that older release.
+    // A macOS-only automatic upload would irreversibly claim SHA256SUMS.
+    // Combined previews are prepared read-only and require exact human review.
+    output("binary_distribution", "combined-offline-review");
     output("binary_eligible", String(target.tagCommit === commit));
     output("binary_tag", tag);
     output("binary_commit", commit);
