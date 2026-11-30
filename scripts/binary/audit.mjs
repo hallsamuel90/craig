@@ -26,8 +26,9 @@ const sha256 = digest(bytes);
 const sums = readFileSync(path.join(path.dirname(archive), "SHA256SUMS"), "utf8");
 const expected = `${sha256}  ${name}`;
 const lines = sums.trimEnd().split("\n");
-const inventory = lines.map((line) => line.match(/^([a-f0-9]{64})  (craig-\d+\.\d+\.\d+-(?:linux-x64|darwin-arm64)\.tar\.gz)$/));
-assert.ok(lines.includes(expected) && inventory.every(Boolean) && lines.length <= 2
+const inventory = lines.map((line) => line.match(/^([a-f0-9]{64}) {2}(craig-\d+\.\d+\.\d+-(?:linux-x64|darwin-arm64)\.tar\.gz)$/));
+assert.ok(sums === lines.join("\n") + "\n" && lines.includes(expected)
+  && inventory.every((match) => match?.[2].startsWith(`craig-${version}-`)) && lines.length <= 2
   && new Set(inventory.map((match) => match[2])).size === lines.length, "Archive checksum mismatch");
 const metadata = JSON.parse(files.get("build.json"));
 assert.equal(metadata.version, version);

@@ -53,9 +53,14 @@ function cacheBase(platform, home, xdg, uid = process.getuid()) {
   // used as the cache home. Entries at every level must be owned by us or root.
   for (const part of [...normalized.split("/").filter(Boolean), "craig", "runtime-v1"]) {
     current = path.join(current, part);
-    try { fs.mkdirSync(current, { mode: 0o700 }); }
-    catch (error) { if (error.code !== "EEXIST") throw error; }
-    const stat = fs.lstatSync(current);
+    let stat;
+    try { stat = fs.lstatSync(current); }
+    catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      try { fs.mkdirSync(current, { mode: 0o700 }); }
+      catch (race) { if (race.code !== "EEXIST") throw race; }
+      stat = fs.lstatSync(current);
+    }
     const managed = current === normalized || current.startsWith(normalized + "/");
     const writable = (stat.mode & 0o022) !== 0;
     const rootSticky = stat.uid === 0 && (stat.mode & 0o1000) !== 0;

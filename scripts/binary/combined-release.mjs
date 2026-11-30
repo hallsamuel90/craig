@@ -87,7 +87,7 @@ export function prepareCombined({ args, root, renderFormula, validatePolicy, rem
   const gh = (commandArgs) => run("gh", commandArgs);
   verifyCombinedDestination(tag, commit, assets.map(({ name }) => name), remoteTarget(gh, tag));
   const tap = getTap(gh);
-  const currentVersion = tap.bytes.toString("utf8").match(/^  version "(\d+\.\d+\.\d+)"$/m)?.[1];
+  const currentVersion = tap.bytes.toString("utf8").match(/^ {2}version "(\d+\.\d+\.\d+)"$/m)?.[1];
   assert.ok(currentVersion && versionOrder(version, currentVersion) > 0, "Tap proposal must upgrade the current version");
   const formula = renderFormula(readFileSync(path.join(root, "packaging/homebrew/craig.rb.in"), "utf8"), version,
     `https://github.com/hallsamuel90/craig/releases/download/${encodeURIComponent(tag)}/${candidates[0].name}`, candidates[0].sha256);
@@ -102,13 +102,14 @@ export function prepareCombined({ args, root, renderFormula, validatePolicy, rem
     writeFileSync(path.join(staging, "craig.rb.old"), tap.bytes);
     writeFileSync(path.join(staging, "craig.rb"), formula);
     let diff;
-    try { execFileSync("git", ["diff", "--no-index", "--no-color", "--", "craig.rb.old", "craig.rb"], { cwd: staging, encoding: "utf8" }); }
+    try { execFileSync("git", ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--", "craig.rb.old", "craig.rb"], { cwd: staging, encoding: "utf8" }); }
     catch (error) {
       if (error.status !== 1 || !error.stdout?.startsWith("diff --git ")) throw error;
-      diff = error.stdout.split("\n").slice(2).join("\n")
+      const patch = error.stdout.slice(error.stdout.indexOf("\n--- ") + 1)
         .replace(/^--- a\/craig\.rb\.old\n\+\+\+ b\/craig\.rb\n/, "--- a/Formula/craig.rb\n+++ b/Formula/craig.rb\n");
+      diff = "diff --git a/Formula/craig.rb b/Formula/craig.rb\n" + patch;
     }
-    assert.ok(diff?.startsWith("--- a/Formula/craig.rb\n+++ b/Formula/craig.rb\n"));
+    assert.match(diff ?? "", /^--- a\/Formula\/craig\.rb\n\+\+\+ b\/Formula\/craig\.rb$/m);
     writeFileSync(path.join(staging, "tap-upgrade.diff"), diff);
     rmSync(path.join(staging, "craig.rb.old"));
     const plan = { format: 2, enabled: false, distribution: "combined-offline-review", policy, tag, commit, assets,
