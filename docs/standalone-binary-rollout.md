@@ -1,5 +1,26 @@
 # Standalone binary preview rollout
 
+## Linux x64 follow-up
+
+- **Status.** The macOS ARM64 0.23.0 preview and initial tap are public, and
+  existing file and Homebrew install, upgrade and rollback paths were tested on
+  one development Mac. Linux x64 and a combined candidate are under implementation
+  review. No new binary release or tap update is authorized by this phase.
+- **Verification.** The standalone development workflow uses a pinned Debian 12
+  x64 userspace and native executable/PTY ABI checks, repeat identity, full native
+  artifact inspection, runtime-blocked smoke and fixture agents. See the
+  [preview guide](delivery/linux-x64-preview.md) for evidence bounds and the PR's
+  final check results. No Linux authenticated agent, additional distro or clean
+  Mac is implied by these jobs.
+- **Next resume point.** Independently verify the implementation and review the
+  PR before merging. Let Changesets create a new stable version, build both
+  targets from that exact tag and prepare one offline review bundle and a matching
+  tap upgrade. Keep the 0.23.0 archives/checksums and automatic attachment
+  untouched. Publication and tap upgrade each require the scoped later review.
+
+The rest of this page records the earlier macOS implementation and rollout.
+
+
 > Current delivery automation: see
 > [policy-gated binary CD](delivery/binary-cd-integration.md) and the
 > [macOS preview install guide](delivery/macos-preview-install.md). The dated

@@ -1,14 +1,14 @@
 # macOS ARM64 unnotarized preview delivery
 
-> November 25 update: [policy-gated binary CD](binary-cd-integration.md)
-> supersedes the earlier manual-only publication boundary. Future exact-source
-> main-push releases attach automatically after one explicit repository policy
-> activation. This implementation does not activate that policy or publish assets.
+> For new previews, use the [combined release preparation guide](linux-x64-preview.md).
+> The earlier [macOS-only CD lane](binary-cd-integration.md) is held for combined
+> release source. The 0.23.0 macOS release and public tap recipe remain unchanged.
 
 This is an opt-in preview, with **ad-hoc signatures, no Developer ID publisher
 identity and no Apple notarization**. Paid signing is deferred. Gatekeeper may
 block a quarantined download. Do not describe this policy as Apple approval.
-Only this Mac has actual downloaded 0.22.0 execution evidence. macOS Sonoma (14)
+One development Mac ran the 0.22.0 CI candidate and the public 0.23.0
+archive and Homebrew installation with a real authenticated agent. macOS Sonoma (14)
 is the conservative formula floor, not a claim of execution on every 14+ release.
 Clean-machine, other macOS versions and offline Gatekeeper behavior are untested.
 No second Mac or new credentials are required to complete preparation.
@@ -26,7 +26,8 @@ exact stable `craig-cli@<version>` tag. Do not attach a new-source build to an o
 tag. Do not edit versions manually. Use the read-only binary workflow's manual
 `release_tag` and `unnotarized-preview` inputs. Its gates build the exact tag and
 produce Actions artifacts only. The existing npm publisher remains independent.
-For local reproduction use the pinned build environment from the build guide:
+For historical single-target local reproduction through 0.23.0, use the pinned
+build environment from the build guide:
 
 ```sh
 pnpm build:binary

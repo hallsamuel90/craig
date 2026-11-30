@@ -109,7 +109,7 @@ jobs:
           image="$(node -p "require('./scripts/binary/toolchain-linux-x64.json').image")"
           docker run --rm --init --platform linux/amd64 \
             --user "$(id -u):$(id -g)" --env HOME=/tmp/craig-build-home --env CI=true \
-            --mount "type=bind,source=$PWD,target=/workspace" --workdir /workspace \
+            --mount "type=bind,source=$PWD,target=/opt/craig-standalone-checkout" --workdir /opt/craig-standalone-checkout \
             "$image" bash -euo pipefail scripts/binary/ci-linux.sh
       - uses: actions/upload-artifact@v4
         with:
