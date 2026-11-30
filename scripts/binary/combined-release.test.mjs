@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { archiveFiles, digest, makePayload, manifestOf } from "./artifact.mjs";
-import { prepareCombined, verifyCombinedAsset, verifyCombinedDestination } from "./combined-release.mjs";
+import { checkCombinedTap, getPublicTap, prepareCombined, verifyCombinedAsset, verifyCombinedDestination } from "./combined-release.mjs";
 import { renderFormula, validatePolicy, validateReleaseTarget } from "./release-plan.mjs";
 import { targetConfig } from "./targets.mjs";
 
+const tapPath = "Formula/craig-cli.rb";
 const version = "0.23.1", tag = `craig-cli@${version}`, commit = "b".repeat(40), policy = "unnotarized-preview";
 function fixture(target, sha = commit, overrides = {}) {
   const { node, nodeAbi, nodeArchiveSha256, upstreamRuntimePathInventorySha256 } = targetConfig(target);
@@ -54,8 +55,8 @@ test("assembly produces exact reviewed archive bytes, full checksums, and an app
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
   mkdirSync(path.join(root, "packages/cli"), { recursive: true });
   mkdirSync(path.join(root, "packaging/homebrew"), { recursive: true });
-  const template = readFileSync(new URL("../../packaging/homebrew/craig.rb.in", import.meta.url), "utf8");
-  writeFileSync(path.join(root, "packaging/homebrew/craig.rb.in"), template);
+  const template = readFileSync(new URL("../../packaging/homebrew/craig-cli.rb.in", import.meta.url), "utf8");
+  writeFileSync(path.join(root, "packaging/homebrew/craig-cli.rb.in"), template);
   writeFileSync(path.join(root, "packages/cli/package.json"), JSON.stringify({ version }));
   git("init", "-b", "main");
   git("add", ".");
@@ -75,7 +76,7 @@ test("assembly produces exact reviewed archive bytes, full checksums, and an app
   const baseFormula = renderFormula(template, "0.23.0", "https://github.com/hallsamuel90/craig/releases/download/craig-cli%400.23.0/craig-0.23.0-darwin-arm64.tar.gz", "e".repeat(64));
   const output = path.join(dir, "combined");
   const options = { args: [policy, tag, ...buildPaths, output], root, validatePolicy, renderFormula,
-    remoteTarget: () => ({ tag, tagCommit: head, assets: [] }), tapSource: async () => ({ commit, bytes: Buffer.from(baseFormula) }) };
+    remoteTarget: () => ({ tag, tagCommit: head, assets: [] }), tapSource: async () => ({ path: tapPath, commit, bytes: Buffer.from(baseFormula) }) };
   let checks = 0;
   await assert.rejects(prepareCombined({ ...options, remoteTarget: () => ({ tag, tagCommit: head,
     assets: checks++ === 0 ? [] : [{ name: "SHA256SUMS" }] }) }), /cannot overwrite/);
@@ -86,13 +87,55 @@ test("assembly produces exact reviewed archive bytes, full checksums, and an app
   assert.equal(plan.enabled, false);
   assert.throws(() => validateReleaseTarget(plan, { tag, tagCommit: head, assets: [] }), /inventory/);
   assert.equal(plan.tap.baseCommit, commit);
+  assert.equal(plan.tap.path, tapPath);
+  await checkCombinedTap(plan, options.tapSource);
+  await assert.rejects(checkCombinedTap({ ...plan, tap: { ...plan.tap, path: undefined } }, options.tapSource), /Plan must pin/);
+  await assert.rejects(checkCombinedTap({ ...plan, tap: { ...plan.tap, path: "Formula/craig.rb" } }, options.tapSource), /Plan must pin/);
+  await assert.rejects(checkCombinedTap({ ...plan, tap: { ...plan.tap, baseCommit: "c".repeat(40) } }, options.tapSource), /tap head changed/);
+  await assert.rejects(checkCombinedTap({ ...plan, tap: { ...plan.tap, previousSha256: "c".repeat(64) } }, options.tapSource), /formula changed/);
+  await assert.rejects(checkCombinedTap(plan, async () => ({
+    path: tapPath, commit, bytes: Buffer.from(baseFormula.replace("class CraigCli", "class Craig")),
+  })), /canonical CraigCli/);
   assert.equal(plan.tap.diffSha256, digest(read("tap-upgrade.diff")));
   for (const asset of plan.assets) assert.equal(asset.sha256, digest(read(asset.name)));
   assert.equal(read("SHA256SUMS", "utf8"), plan.assets.slice(0, 2).map((asset) => `${asset.sha256}  ${asset.name}\n`).join(""));
   const tap = path.join(dir, "tap");
   mkdirSync(path.join(tap, "Formula"), { recursive: true });
-  writeFileSync(path.join(tap, "Formula/craig.rb"), baseFormula);
+  writeFileSync(path.join(tap, tapPath), baseFormula);
   execFileSync("git", ["apply", path.join(output, "tap-upgrade.diff")], { cwd: tap });
-  assert.equal(digest(readFileSync(path.join(tap, "Formula/craig.rb"))), plan.tap.formulaSha256);
-  assert.match(read("craig.rb", "utf8"), /craig-0\.23\.1-darwin-arm64\.tar\.gz/);
+  assert.equal(digest(readFileSync(path.join(tap, tapPath))), plan.tap.formulaSha256);
+  assert.match(read("craig-cli.rb", "utf8"), /craig-0\.23\.1-darwin-arm64\.tar\.gz/);
+  assert.match(read("craig-cli.rb", "utf8"), /^class CraigCli < Formula$/m);
+  assert.doesNotMatch(read("tap-upgrade.diff", "utf8"), /Formula\/craig\.rb/);
+  assert.deepEqual(readdirSync(path.join(tap, "Formula")), ["craig-cli.rb"]);
+  assert.ok(!readdirSync(output).includes("craig.rb"));
+});
+
+test("live tap lookup requests only the canonical path at the current main commit", async () => {
+  const paths = [];
+  let move = false, missing = false;
+  const bytes = Buffer.from("class CraigCli < Formula\nend\n");
+  const fetchPublic = async (url, { headers }) => {
+    assert.equal(headers.authorization, undefined);
+    const path = new URL(url).pathname + new URL(url).search;
+    paths.push(path);
+    if (path.endsWith("/commits/main")) {
+      return Response.json({ sha: move && paths.length === 3 ? "d".repeat(40) : commit });
+    }
+    if (missing) return new Response(null, { status: 404 });
+    return Response.json({ path: tapPath, type: "file", encoding: "base64", content: bytes.toString("base64") });
+  };
+  assert.deepEqual(await getPublicTap(fetchPublic), { path: tapPath, commit, bytes });
+  assert.deepEqual(paths, [
+    "/repos/hallsamuel90/homebrew-tap/commits/main",
+    `/repos/hallsamuel90/homebrew-tap/contents/${tapPath}?ref=${commit}`,
+    "/repos/hallsamuel90/homebrew-tap/commits/main",
+  ]);
+  paths.length = 0;
+  move = true;
+  await assert.rejects(getPublicTap(fetchPublic), /changed during lookup/);
+  paths.length = 0;
+  missing = true;
+  await assert.rejects(getPublicTap(fetchPublic), /HTTP 404/);
+  assert.equal(paths.length, 2, "Must not fall back to the old formula path");
 });

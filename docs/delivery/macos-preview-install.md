@@ -36,7 +36,7 @@ pnpm binary:smoke
 pnpm binary:release:prepare --policy unnotarized-preview
 ```
 
-Preparation emits `dist/binary/draft/release-assets.json` and `craig.rb`.
+Preparation emits `dist/binary/draft/release-assets.json` and `craig-cli.rb`.
 Preparation can emit dirty development drafts; attachment rejects them. Default
 preparation still selects the notarized policy, which rejects ad-hoc artifacts at
 attachment. Preview policy accepts only truthful ad-hoc/non-notarized metadata;
@@ -48,8 +48,8 @@ One-time CI policy activation review and any manual publication review must
 cover exact tag/resolved commit/version, both asset
 names and hashes, actual archive audit, green required source/npm/binary gates,
 documented execution/installation evidence and its limits, and the generated
-`Formula/craig.rb` diff proposed for **hallsamuel90/homebrew-tap**. The tap name is a
-proposal: read-only lookup did not resolve it, which is not proof of absence.
+`Formula/craig-cli.rb` diff proposed for the public **hallsamuel90/homebrew-tap**.
+The formula package is `craig-cli`, but it still installs the executable as `craig`.
 The formula must refer to the immutable versioned GitHub URL and actual SHA-256.
 A fixture formula or Ruby syntax check is not a remote installation test.
 
@@ -118,9 +118,9 @@ and separately authorize tap publication. Then the intended commands are:
 
 ```sh
 brew tap hallsamuel90/tap
-brew install hallsamuel90/tap/craig
-brew test hallsamuel90/tap/craig
-brew upgrade hallsamuel90/tap/craig
+brew install hallsamuel90/tap/craig-cli
+brew test hallsamuel90/tap/craig-cli
+brew upgrade hallsamuel90/tap/craig-cli
 ```
 
 These commands have not passed against public assets/a remote tap. Formula syntax,
@@ -133,7 +133,7 @@ or invent a successful installation. npm remains available during the preview.
 Keep the old executable or previous versioned archive. For a direct installation,
 verify/extract the new archive, stage its executable beside the installed path and
 rename it atomically on the same filesystem. Homebrew installations use `brew
-upgrade hallsamuel90/tap/craig`. Exit/restart Craig explicitly to use the new version;
+upgrade hallsamuel90/tap/craig-cli`. Exit/restart Craig explicitly to use the new version;
 an already running daemon can continue using its original executable/resources.
 Do not interrupt active user daemons as part of validation.
 
@@ -150,3 +150,6 @@ payload identity/generation cache and PID leases preserve old resources; pruning
 is explicit via `craig --binary-cache-prune` and retains uncertain/live entries.
 The fixture upgrade smoke proves replacement/cache mechanics, not upgrades between
 public releases. Git, gh and agent CLIs remain external dependencies.
+
+The tap records the rename from `craig` to `craig-cli`. Existing installations
+can migrate with `brew update` and `brew migrate hallsamuel90/tap/craig`.

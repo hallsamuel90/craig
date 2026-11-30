@@ -10,6 +10,8 @@ import { targetConfig } from "./targets.mjs";
 export const combinedTargets = ["darwin-arm64", "linux-x64"];
 const stableTag = /^craig-cli@(\d+\.\d+\.\d+)$/;
 const tapRepository = "hallsamuel90/homebrew-tap";
+const formulaName = "craig-cli.rb";
+const formulaPath = `Formula/${formulaName}`;
 const sha = /^[a-f0-9]{40}$/;
 
 export function verifyCombinedAsset({ bytes, sum, receipt }, target, version, commit, policy, validatePolicy) {
@@ -48,22 +50,50 @@ export function verifyCombinedDestination(tag, commit, names, remote) {
   assert.ok(!remote.assets.some((asset) => names.includes(asset.name)), "Release already contains a candidate asset or SHA256SUMS; cannot overwrite");
 }
 
-async function getPublicTap() {
+export async function getPublicTap(fetchPublic = fetch) {
   // The Actions token is scoped to the Craig repository. Read this public
   // tap without sending the token to a different repository.
   async function get(route) {
-    const response = await fetch(`https://api.github.com/repos/${tapRepository}/${route}`, {
-      redirect: "error", signal: AbortSignal.timeout(15000), headers: { accept: "application/vnd.github+json" },
+    const response = await fetchPublic(`https://api.github.com/repos/${tapRepository}/${route}`, {
+      redirect: "error", signal: AbortSignal.timeout(15000), headers: { accept: "application/vnd.github+json", "cache-control": "no-cache" },
     });
     if (!response.ok) throw new Error(`Public tap lookup failed: HTTP ${response.status}`);
     return response.json();
   }
   const { sha: commit } = await get("commits/main");
   assert.match(commit, sha);
-  const result = await get(`contents/Formula/craig.rb?ref=${commit}`);
+  const result = await get(`contents/${formulaPath}?ref=${commit}`);
   assert.equal(result.type, "file");
   assert.equal(result.encoding, "base64");
-  return { commit, bytes: Buffer.from(result.content, "base64") };
+  assert.equal(result.path, formulaPath, "Expected the canonical public Homebrew formula");
+  assert.equal((await get("commits/main")).sha, commit, "Public tap main changed during lookup");
+  return validateTapSnapshot({ path: result.path, commit, bytes: Buffer.from(result.content, "base64") });
+}
+
+function validateFormulaClass(bytes) {
+  const classes = [...bytes.toString("utf8").matchAll(/^class (\w+) < Formula$/gm)].map((match) => match[1]);
+  assert.deepEqual(classes, ["CraigCli"], "Expected the canonical CraigCli formula class");
+}
+
+function validateTapSnapshot(tap) {
+  assert.equal(tap.path, formulaPath, "Expected the canonical Formula/craig-cli.rb path");
+  assert.match(tap.commit, sha, "Invalid public tap main commit");
+  validateFormulaClass(tap.bytes);
+  return tap;
+}
+
+// Read-only preflight for a reviewed combined plan. Call again just before any
+// separately authorized publication or tap update. No legacy formula fallback.
+export async function checkCombinedTap(plan, tapSource = getPublicTap) {
+  assert.ok(plan?.format === 2 && plan.enabled === false && plan.distribution === "combined-offline-review",
+    "Expected a disabled combined review plan");
+  assert.equal(plan.tap?.repository, tapRepository, "Unexpected Homebrew tap repository");
+  assert.equal(plan.tap.path, formulaPath, "Plan must pin Formula/craig-cli.rb; prepare and review a new candidate");
+  assert.match(plan.tap.baseCommit, sha, "Plan must pin the tap main head");
+  assert.match(plan.tap.previousSha256, /^[a-f0-9]{64}$/, "Plan must pin the current formula hash");
+  const tap = validateTapSnapshot(await tapSource());
+  assert.equal(tap.commit, plan.tap.baseCommit, "Public tap head changed; prepare and review a new candidate");
+  assert.equal(digest(tap.bytes), plan.tap.previousSha256, "Public formula changed; prepare and review a new candidate");
 }
 
 export async function prepareCombined({ args, root, renderFormula, validatePolicy, remoteTarget, tapSource = getPublicTap }) {
@@ -95,14 +125,14 @@ export async function prepareCombined({ args, root, renderFormula, validatePolic
   const assets = [...candidates.map(({ name, sha256 }) => ({ name, sha256 })), { name: "SHA256SUMS", sha256: digest(sums) }];
   const gh = (commandArgs) => run("gh", commandArgs);
   verifyCombinedDestination(tag, commit, assets.map(({ name }) => name), remoteTarget(gh, tag));
-  const tap = await tapSource();
-  assert.match(tap.commit, sha);
+  const tap = validateTapSnapshot(await tapSource());
   const currentVersion = tap.bytes.toString("utf8").match(/^ {2}version "(\d+\.\d+\.\d+)"$/m)?.[1];
   assert.ok(currentVersion && versionOrder(version, currentVersion) > 0, "Tap proposal must upgrade the current version");
   // Recheck after the independent tap lookup, before emitting review material.
   verifyCombinedDestination(tag, commit, assets.map(({ name }) => name), remoteTarget(gh, tag));
-  const formula = renderFormula(readFileSync(path.join(root, "packaging/homebrew/craig.rb.in"), "utf8"), version,
+  const formula = renderFormula(readFileSync(path.join(root, "packaging/homebrew", `${formulaName}.in`), "utf8"), version,
     `https://github.com/hallsamuel90/craig/releases/download/${encodeURIComponent(tag)}/${candidates[0].name}`, candidates[0].sha256);
+  validateFormulaClass(Buffer.from(formula));
   mkdirSync(path.dirname(directory), { recursive: true });
   const staging = mkdtempSync(path.join(path.dirname(directory), ".combined-"));
   try {
@@ -111,22 +141,23 @@ export async function prepareCombined({ args, root, renderFormula, validatePolic
       writeFileSync(path.join(staging, `audit-${target}.json`), receiptBytes);
     }
     writeFileSync(path.join(staging, "SHA256SUMS"), sums);
-    writeFileSync(path.join(staging, "craig.rb.old"), tap.bytes);
-    writeFileSync(path.join(staging, "craig.rb"), formula);
+    writeFileSync(path.join(staging, `${formulaName}.old`), tap.bytes);
+    writeFileSync(path.join(staging, formulaName), formula);
     let diff;
-    try { execFileSync("git", ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--", "craig.rb.old", "craig.rb"], { cwd: staging, encoding: "utf8" }); }
+    try { execFileSync("git", ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--", `${formulaName}.old`, formulaName], { cwd: staging, encoding: "utf8" }); }
     catch (error) {
       if (error.status !== 1 || !error.stdout?.startsWith("diff --git ")) throw error;
-      const patch = error.stdout.slice(error.stdout.indexOf("\n--- ") + 1)
-        .replace(/^--- a\/craig\.rb\.old\n\+\+\+ b\/craig\.rb\n/, "--- a/Formula/craig.rb\n+++ b/Formula/craig.rb\n");
-      diff = "diff --git a/Formula/craig.rb b/Formula/craig.rb\n" + patch;
+      const patch = error.stdout.slice(error.stdout.indexOf("\n--- ") + 1);
+      const headers = `--- a/${formulaName}.old\n+++ b/${formulaName}\n`;
+      assert.ok(patch.startsWith(headers), "Unexpected Homebrew diff headers");
+      diff = `diff --git a/${formulaPath} b/${formulaPath}\n--- a/${formulaPath}\n+++ b/${formulaPath}\n` + patch.slice(headers.length);
     }
-    assert.match(diff ?? "", /^--- a\/Formula\/craig\.rb\n\+\+\+ b\/Formula\/craig\.rb$/m);
+    assert.ok(diff, "Expected a Homebrew upgrade diff");
     writeFileSync(path.join(staging, "tap-upgrade.diff"), diff);
-    rmSync(path.join(staging, "craig.rb.old"));
+    rmSync(path.join(staging, `${formulaName}.old`));
     const plan = { format: 2, enabled: false, distribution: "combined-offline-review", policy, tag, commit, assets,
       candidates: candidates.map(({ target, metadata, receiptBytes }) => ({ target, metadata, auditReceiptSha256: digest(receiptBytes) })),
-      tap: { repository: tapRepository, baseCommit: tap.commit, previousSha256: digest(tap.bytes),
+      tap: { repository: tapRepository, path: formulaPath, baseCommit: tap.commit, previousSha256: digest(tap.bytes),
         formulaSha256: digest(formula), diffSha256: digest(diff) } };
     writeFileSync(path.join(staging, "release-assets.json"), JSON.stringify(plan, null, 2) + "\n");
     assert.ok(!existsSync(directory), "Combined output already exists");

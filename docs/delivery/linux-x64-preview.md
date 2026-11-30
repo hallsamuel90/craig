@@ -130,8 +130,9 @@ containing:
 - both unchanged versioned archives and one complete `SHA256SUMS`
 - both host audit receipts and an explicitly disabled `release-assets.json`
   containing the exact tag, commit, asset and evidence hashes
-- the proposed macOS-only `craig.rb` and an applyable `tap-upgrade.diff`, pinned
-  to the current public tap commit and prior formula hash
+- the proposed macOS-only `craig-cli.rb` and an applyable `tap-upgrade.diff`, pinned
+  to the current public tap commit and prior `Formula/craig-cli.rb` hash. The
+  formula is `CraigCli` and still installs the executable as `craig`
 
 Local/read-only preparation from the same clean tag checkout is also possible:
 
@@ -160,5 +161,14 @@ against the plan and complete checksum file, and verify the candidate's host
 qualifications. Do not retry, repair, delete or overwrite a partial or
 conflicting remote upload. After publishing the approved files, verify the
 public downloads and native installation/rollback before touching the tap.
-Recheck tap base commit and formula bytes before an approved normal fast-forward
-tap update. A moved base or changed candidate requires a new review.
+Use the read-only tap check immediately before later approved publication and
+again before an approved normal fast-forward tap update:
+
+```sh
+pnpm binary:release:prepare --check-tap dist/combined/release-assets.json
+```
+
+The check rereads the current main commit and canonical formula bytes. An old
+manifest for `Formula/craig.rb`, a moved base, or a changed formula hash requires
+new preparation and review. The combined candidate does not recreate the old
+formula or modify the tap's rename map or compatibility alias.

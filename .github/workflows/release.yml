@@ -238,7 +238,7 @@ jobs:
             dist/binary/*.tar.gz
             dist/binary/SHA256SUMS
             dist/binary/draft/release-assets.json
-            dist/binary/draft/craig.rb
+            dist/binary/draft/craig-cli.rb
           if-no-files-found: error
           retention-days: 90
 

@@ -62,7 +62,7 @@ Working files stay in `.craig/binary-build/`; the executable is
 - `craig-<version>-darwin-arm64.tar.gz`, with exactly `craig`, `LICENSE`,
   `THIRD_PARTY_NOTICES`, `build.json` and `payload-manifest.json`;
 - `SHA256SUMS` for the final archive, plus a readable build metadata sidecar;
-- after release preparation, `draft/release-assets.json` and `draft/craig.rb`.
+- after release preparation, `draft/release-assets.json` and `draft/craig-cli.rb`.
 
 The payload identity hashes canonical sorted file paths, contents and required
 modes, not archive timestamps or ownership. Gzip/tar metadata is normalized. Signed
@@ -121,7 +121,7 @@ need manual inspection; do not delete cache files while a daemon may still use t
 Installation channel is detected with Node's SEA API, not PATH or environment
 heuristics. Standalone daemons invoke the executable directly. Binary updates are
 manual: replace the downloaded executable; if Homebrew owns the installation, use
-`brew upgrade craig`. The UI gives conditional guidance instead of guessing Homebrew
+`brew upgrade craig-cli`. The UI gives conditional guidance instead of guessing Homebrew
 ownership, and cannot invoke npm installation or restart into an npm bundle. npm
 installs retain their existing behavior. Git, gh and coding-agent CLIs remain
 external tools; the standalone binary only removes the separate Node prerequisite.

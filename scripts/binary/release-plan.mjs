@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { auditDistribution, digest } from "./artifact.mjs";
-import { prepareCombined } from "./combined-release.mjs";
+import { checkCombinedTap, prepareCombined } from "./combined-release.mjs";
 
 export function validatePolicy(plan) {
   if (plan.dirty !== false) throw new Error("Release requires clean source qualification");
@@ -35,6 +35,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   if (args[0] === "--combined") {
     const { releaseTarget } = await import("./attach-release.mjs");
     await prepareCombined({ args: args.slice(1), root: path.resolve(import.meta.dirname, "../.."), renderFormula, validatePolicy, remoteTarget: releaseTarget });
+  } else if (args[0] === "--check-tap") {
+    if (args.length !== 2 || !args[1]) throw new Error("Use --check-tap <combined release-assets.json>");
+    await checkCombinedTap(JSON.parse(readFileSync(args[1], "utf8")));
+    console.log("Public tap head and canonical formula checksum match the combined plan.");
   } else {
     if (args.length && (args.length !== 2 || args[0] !== "--policy" || !["notarized", "unnotarized-preview"].includes(args[1]))) throw new Error("Use --policy unnotarized-preview or --policy notarized");
     const policy = args[1] ?? "notarized";
@@ -58,7 +62,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const draft = path.join(directory, "draft");
     mkdirSync(draft, { recursive: true });
     writeFileSync(path.join(draft, "release-assets.json"), JSON.stringify(plan, null, 2));
-    writeFileSync(path.join(draft, "craig.rb"), renderFormula(readFileSync(path.join(root, "packaging/homebrew/craig.rb.in"), "utf8"), version, url, checksum));
+    writeFileSync(path.join(draft, "craig-cli.rb"), renderFormula(readFileSync(path.join(root, "packaging/homebrew/craig-cli.rb.in"), "utf8"), version, url, checksum));
     console.log("Prepared offline release intent and Homebrew recipe in dist/binary/draft; this preparation command never publishes.");
   }
 }

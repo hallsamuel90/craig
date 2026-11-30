@@ -35,10 +35,13 @@ test("unnotarized preview is explicit and preserves truthful signing state", () 
 
 test("proposed tap formula pins the reviewed version/hash and preserves notices", async () => {
   const { readFileSync } = await import("node:fs");
-  const template = readFileSync(new URL("../../packaging/homebrew/craig.rb.in", import.meta.url), "utf8");
+  const template = readFileSync(new URL("../../packaging/homebrew/craig-cli.rb.in", import.meta.url), "utf8");
   const formula = renderFormula(template, "1.2.3", "https://github.com/hallsamuel90/craig/releases/download/craig-cli%401.2.3/craig-1.2.3-darwin-arm64.tar.gz", "a".repeat(64));
   assert.ok(!/@(?:VERSION|URL|SHA256)@/.test(formula));
-  assert.match(formula, /hallsamuel90\/homebrew-tap\/Formula\/craig.rb/);
+  assert.match(formula, /hallsamuel90\/homebrew-tap\/Formula\/craig-cli.rb/);
+  assert.match(formula, /class CraigCli < Formula/);
+  assert.match(formula, /bin.install "craig"/);
+  assert.match(formula, /brew upgrade hallsamuel90\/tap\/craig-cli,/);
   assert.match(formula, /depends_on arch: :arm64/);
   assert.match(formula, /macos: :sonoma/);
   assert.match(formula, /prefix.install "LICENSE", "THIRD_PARTY_NOTICES"/);
