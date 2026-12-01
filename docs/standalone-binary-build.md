@@ -60,7 +60,7 @@ Working files stay in `.craig/binary-build/`; the executable is
 - `craig-<version>-darwin-arm64.tar.gz`, with exactly `craig`, `LICENSE`,
   `THIRD_PARTY_NOTICES`, `build.json` and `payload-manifest.json`;
 - `SHA256SUMS` for the final archive, plus a readable build metadata sidecar;
-- after release preparation, `draft/release-assets.json` and `draft/craig.rb`.
+- after release preparation, `draft/release-assets.json` and `draft/craig-cli.rb`.
 
 The payload identity hashes canonical sorted file paths, contents and required
 modes, not archive timestamps or ownership. Gzip/tar metadata is normalized. Signed

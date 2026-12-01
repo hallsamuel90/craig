@@ -53,6 +53,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   const draft = path.join(directory, "draft");
   mkdirSync(draft, { recursive: true });
   writeFileSync(path.join(draft, "release-assets.json"), JSON.stringify(plan, null, 2));
-  writeFileSync(path.join(draft, "craig.rb"), renderFormula(readFileSync(path.join(root, "packaging/homebrew/craig.rb.in"), "utf8"), version, url, checksum));
+  writeFileSync(path.join(draft, "craig-cli.rb"), renderFormula(readFileSync(path.join(root, "packaging/homebrew/craig-cli.rb.in"), "utf8"), version, url, checksum));
   console.log("Prepared offline release intent and Homebrew recipe in dist/binary/draft; this preparation command never publishes.");
 }

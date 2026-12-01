@@ -13,6 +13,24 @@ is the conservative formula floor, not a claim of execution on every 14+ release
 Clean-machine, other macOS versions and offline Gatekeeper behavior are untested.
 No second Mac or new credentials are required to complete preparation.
 
+## Install the published preview
+
+The public Homebrew formula is now `craig-cli`; its executable remains `craig`.
+For a new installation:
+
+```sh
+brew install hallsamuel90/tap/craig-cli
+```
+
+After adding the tap, `brew install craig-cli` also works. Existing `craig`
+installations can use `brew update` then `brew migrate hallsamuel90/tap/craig`.
+The tap's `formula_renames.json` records this migration. The rename retains the
+same audited 0.23.0 release archive and checksum. Formula migration, public-tap
+reinstallation, `brew test` and strict audit were checked in a separate Homebrew
+prefix on this development Mac; this does not add clean-machine or notarization
+qualification. The preparation instructions below describe the publication gates
+for future release candidates.
+
 ## Prepare and review (no publication)
 
 PR #321 provides GitHub stable-release discovery. npm installations retain npm
@@ -35,7 +53,7 @@ pnpm binary:smoke
 pnpm binary:release:prepare --policy unnotarized-preview
 ```
 
-Preparation emits `dist/binary/draft/release-assets.json` and `craig.rb`.
+Preparation emits `dist/binary/draft/release-assets.json` and `craig-cli.rb`.
 Preparation can emit dirty development drafts; attachment rejects them. Default
 preparation still selects the notarized policy, which rejects ad-hoc artifacts at
 attachment. Preview policy accepts only truthful ad-hoc/non-notarized metadata;
@@ -47,7 +65,7 @@ One-time CI policy activation review and any manual publication review must
 cover exact tag/resolved commit/version, both asset
 names and hashes, actual archive audit, green required source/npm/binary gates,
 documented execution/installation evidence and its limits, and the generated
-`Formula/craig.rb` diff proposed for **hallsamuel90/homebrew-tap**. The tap name is a
+`Formula/craig-cli.rb` diff proposed for **hallsamuel90/homebrew-tap**. The tap name is a
 proposal: read-only lookup did not resolve it, which is not proof of absence.
 The formula must refer to the immutable versioned GitHub URL and actual SHA-256.
 A fixture formula or Ruby syntax check is not a remote installation test.
@@ -117,9 +135,9 @@ and separately authorize tap publication. Then the intended commands are:
 
 ```sh
 brew tap hallsamuel90/tap
-brew install hallsamuel90/tap/craig
-brew test hallsamuel90/tap/craig
-brew upgrade hallsamuel90/tap/craig
+brew install hallsamuel90/tap/craig-cli
+brew test hallsamuel90/tap/craig-cli
+brew upgrade hallsamuel90/tap/craig-cli
 ```
 
 These commands have not passed against public assets/a remote tap. Formula syntax,
@@ -132,7 +150,7 @@ or invent a successful installation. npm remains available during the preview.
 Keep the old executable or previous versioned archive. For a direct installation,
 verify/extract the new archive, stage its executable beside the installed path and
 rename it atomically on the same filesystem. Homebrew installations use `brew
-upgrade hallsamuel90/tap/craig`. Exit/restart Craig explicitly to use the new version;
+upgrade hallsamuel90/tap/craig-cli`. Exit/restart Craig explicitly to use the new version;
 an already running daemon can continue using its original executable/resources.
 Do not interrupt active user daemons as part of validation.
 
