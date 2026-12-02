@@ -87,36 +87,27 @@ steps:
     await vi.waitFor(() => expect(terminal.hasKeyListener()).toBe(true));
     terminal.emitKey("ENTER");
     await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("1 Fury plan to approve"));
-    // The approval row is navigable using the same item order as the rendered sidebar.
-    terminal.emitKey("SHIFT_TAB"); terminal.emitKey("UP"); terminal.emitKey("UP"); terminal.emitKey("ENTER");
-    await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("FURY PLANS"));
+    terminal.emitKey("f");
     const nativeFrame = stripAnsi(terminal.frames.at(-1) ?? "");
-    expect(nativeFrame).toContain("CRAIG");
-    expect(nativeFrame).toContain("test task");
-    expect(nativeFrame).toContain("EXECUTION ORDER");
-    terminal.emitKey("ENTER");
-    const frame = stripAnsi(terminal.frames.at(-1) ?? "");
+    expect(nativeFrame).toContain("FILES");
+    expect(nativeFrame).toContain("DIAGRAM");
+    expect(nativeFrame).toContain("Human checkpoint");
     expect(ptyRuntime.setViewedTab).toHaveBeenLastCalledWith(null);
-    expect(nativeFrame).toContain("Workers");
-    expect(frame).toContain("1 tasks");
-    expect(frame).toContain("Detailed worker instructions");
-    terminal.emitKey("END");
-    expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("PLAN IDENTITY");
-    terminal.emitKey("a");
-    expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("Approve ux-approval-test?");
-    expect(stripAnsi(terminal.frames.at(-1) ?? "")).not.toContain("> Resume workspace");
-    terminal.emitKey("ESCAPE");
-    await expect(readFuryApproval(paths, plan.id)).rejects.toMatchObject({ code: "FURY_APPROVAL_REQUIRED" });
-    terminal.emitKey("a");
+    await writeFile(file, "modified after planning");
+    terminal.emitKey("DOWN"); terminal.emitKey("ENTER");
+    await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("name: ux-approval-test"));
+    terminal.emitKey("DOWN"); terminal.emitKey("DOWN"); terminal.emitKey("ENTER");
+    expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("Worker instructions");
+    terminal.emitKey("DOWN"); terminal.emitKey("DOWN");
     await expect(readFuryApproval(paths, plan.id)).rejects.toMatchObject({ code: "FURY_APPROVAL_REQUIRED" });
     terminal.emitKey("ENTER");
     await vi.waitFor(async () => expect(await readFuryApproval(paths, plan.id)).toMatchObject({
       planHash: plan.planHash, approvedBy: { type: "human", source: "tui" },
     }));
-    await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("Plan approved. No workers started"));
+    await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("waiting to start"));
+    terminal.emitKey("SHIFT_TAB");
+    expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("Worker instructions");
     expect(await listFuryRuns(paths)).toHaveLength(0);
-    terminal.emitKey("TAB");
-    expect(stripAnsi(terminal.frames.at(-1) ?? "")).not.toContain("FURY PLANS");
     terminal.emitKey("q");
     await expect(app).resolves.toBe(0);
   });
@@ -132,7 +123,7 @@ steps:
     await vi.waitFor(() => expect(terminal.hasKeyListener()).toBe(true));
     terminal.emitKey("ENTER"); terminal.emitKey("TAB"); terminal.emitKey("/"); terminal.emitKey("f");
     expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("Search: f");
-    expect(stripAnsi(terminal.frames.at(-1) ?? "")).not.toContain("FURY PLANS");
+    expect(stripAnsi(terminal.frames.at(-1) ?? "")).not.toContain("Definition YAML");
     terminal.emitKey("ESCAPE"); terminal.emitKey("q");
     await expect(app).resolves.toBe(0);
   });
@@ -146,7 +137,7 @@ steps:
       checkForUpdate: async () => ({ current: "0.19.5", latest: "0.19.5", updateAvailable: false }) });
     await vi.waitFor(() => expect(terminal.hasKeyListener()).toBe(true));
     terminal.emitKey("ENTER"); terminal.emitKey("f");
-    expect(stripAnsi(terminal.frames.at(-1) ?? "")).not.toContain("FURY PLANS");
+    expect(stripAnsi(terminal.frames.at(-1) ?? "")).not.toContain("Definition YAML");
     terminal.emitKey("q");
     await expect(app).resolves.toBe(0);
   });
@@ -174,18 +165,14 @@ steps:
     const actor = { type: "human" as const, source: "cli" as const, processId: process.pid };
     const { plan } = await createPlan(paths, file, {}, "task_20260430_02", actor);
     await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("1 Fury plan to approve"), { timeout: 2500 });
-    terminal.emitKey("f"); terminal.emitKey("ENTER"); terminal.emitKey("a");
-    // Cancel confirmation, then show it again after the agent replaces the definition.
-    terminal.emitKey("ESCAPE");
-    await expect(readFuryApproval(paths, plan.id)).rejects.toMatchObject({ code: "FURY_APPROVAL_REQUIRED" });
+    terminal.emitKey("f");
+    for (let i = 0; i < 4; i++) terminal.emitKey("DOWN");
     await writeFile(file, yaml.replace("original-plan", "revised-plan"));
     await createPlan(paths, file, {}, "task_20260430_02", actor);
-    terminal.emitKey("a"); terminal.emitKey("ENTER");
-    await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("This plan was replaced"));
-    await expect(readFuryApproval(paths, plan.id)).rejects.toMatchObject({ code: "FURY_APPROVAL_REQUIRED" });
-    terminal.emitKey("ESCAPE");
+    terminal.emitKey("ENTER");
     await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("revised-plan"));
-    terminal.emitKey("ESCAPE"); terminal.emitKey("q");
+    await expect(readFuryApproval(paths, plan.id)).rejects.toMatchObject({ code: "FURY_APPROVAL_REQUIRED" });
+    terminal.emitKey("q");
     await expect(app).resolves.toBe(0);
   });
 

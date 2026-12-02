@@ -228,7 +228,7 @@ export function reduceMainKey(state: ControlShellState, key: string, options: Re
       return moveTab(state, -1, options.centerTabIds);
     }
     if (state.focusedRegion === "inspector") {
-      return moveInspectionMode(state, -1);
+      return moveInspectionMode(state, -1, options);
     }
   }
 
@@ -237,8 +237,30 @@ export function reduceMainKey(state: ControlShellState, key: string, options: Re
       return moveTab(state, 1, options.centerTabIds);
     }
     if (state.focusedRegion === "inspector") {
-      return moveInspectionMode(state, 1);
+      return moveInspectionMode(state, 1, options);
     }
+  }
+
+  if (isEnterKey(key) && state.focusedRegion === "tasks" && state.selectedLeftItemId === "fury-plans") {
+    const pending = options.firstPendingFury;
+    if (!pending) return result({ state });
+    return enterFuryInspection({ ...state, selectedTaskId: pending.taskId, selectedLeftItemId: `task:${pending.taskId}` }, pending.planId);
+  }
+  if (key === "f" && options.furyPlanIds?.length) {
+    return enterFuryInspection(state, options.furyPlanIds[0]!);
+  }
+
+  if (isEnterKey(key) && state.focusedRegion === "inspector" && state.inspectionMode === "fury" && state.furyInspection) {
+    const view = state.furyInspection;
+    if (!options.furyRowIds?.includes(view.row)) return result({ state });
+    if (view.row === "approve") return result({ state, furyIntent: { kind: "approve", planId: view.planId } });
+    if (view.row.startsWith("plan:")) return enterFuryInspection(state, view.row.slice(5));
+    return result({
+      state: { ...state, activeTab: INSPECTION_TAB_ID, openInspectionKind: "fury",
+        furyInspection: { ...view, document: view.row, offset: 0 } },
+      changed: true,
+      ...(view.row === "yaml" ? { furyIntent: { kind: "yaml", planId: view.planId } } : {}),
+    });
   }
 
   if (isEnterKey(key)) {
@@ -431,6 +453,11 @@ export function scrollInspectionContent(state: ControlShellState, delta: number,
   }
 
   if (state.focusedRegion === "center" && state.activeTab === INSPECTION_TAB_ID) {
+    if (state.openInspectionKind === "fury" && state.furyInspection) {
+      const view = state.furyInspection;
+      const offset = clamp(view.offset + delta, 0, Math.max(0, (options.furyLineCount ?? 0) - 1));
+      return result({ state: { ...state, furyInspection: { ...view, offset } }, changed: offset !== view.offset });
+    }
     if (state.openInspectionKind === "file") {
       return updateScrollOffset(state, "fileScrollOffset", delta, options.fileLineCount ?? 0, options.pageRows);
     }
@@ -482,6 +509,11 @@ function moveSelection(state: ControlShellState, direction: -1 | 1, options: Red
   }
 
   if (state.focusedRegion === "inspector") {
+    if (state.inspectionMode === "fury" && state.furyInspection) {
+      const view = state.furyInspection;
+      const next = updateValueInList(view.row, options.furyRowIds ?? [], direction);
+      return result({ state: { ...state, furyInspection: { ...view, row: next } }, changed: next !== view.row });
+    }
     if (state.inspectionMode === "files") {
       return moveFileTreeSelection(state, direction, options);
     }
@@ -617,11 +649,19 @@ function setInspectionMode(state: ControlShellState, mode: InspectionMode): Main
   });
 }
 
-function moveInspectionMode(state: ControlShellState, direction: -1 | 1): MainKeyResult {
-  return setInspectionMode(
-    state,
-    updateValueInList(state.inspectionMode, INSPECTION_MODE_IDS, direction),
-  );
+function enterFuryInspection(state: ControlShellState, planId: string): MainKeyResult {
+  if (!state.selectedTaskId) return result({ state });
+  return result({ changed: true, state: { ...state, focusedRegion: "inspector",
+    inspectionMode: "fury", activeTab: INSPECTION_TAB_ID, openInspectionKind: "fury", actionMessage: null,
+    furyInspection: { taskId: state.selectedTaskId, planId, row: "diagram", document: "diagram", offset: 0 },
+  } });
+}
+
+function moveInspectionMode(state: ControlShellState, direction: -1 | 1, options: ReduceMainKeyOptions): MainKeyResult {
+  const available = options.furyPlanIds?.length ? INSPECTION_MODE_IDS : ["files", "review"] as const;
+  const mode = updateValueInList<readonly InspectionMode[]>(state.inspectionMode, available, direction);
+  if (mode === "fury" && state.inspectionMode !== "fury") return enterFuryInspection(state, state.furyInspection?.planId ?? options.furyPlanIds![0]!);
+  return setInspectionMode(state, mode);
 }
 
 function moveFileTreeSelection(state: ControlShellState, delta: number, options: ReduceMainKeyOptions): MainKeyResult {
@@ -880,6 +920,7 @@ function result(input: {
   removeWorkspace?: boolean;
   refreshInspection?: boolean;
   openPrUrl?: boolean;
+  furyIntent?: MainKeyResult["furyIntent"];
 }): MainKeyResult {
   return {
     state: input.state,
@@ -900,6 +941,7 @@ function result(input: {
     removeWorkspace: input.removeWorkspace ?? false,
     refreshInspection: input.refreshInspection ?? false,
     openPrUrl: input.openPrUrl ?? false,
+    ...(input.furyIntent ? { furyIntent: input.furyIntent } : {}),
   };
 }
 

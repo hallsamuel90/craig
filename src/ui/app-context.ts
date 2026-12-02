@@ -1,4 +1,3 @@
-import type { FuryPlansView } from "./shell/fury-plans.js";
 import type { CraigConfig, RunnerType } from "../domain/config/index.js";
 import type { CraigUiRuntime } from "../state/ui-runtime.js";
 import type { CraigPaths } from "../state/craig-paths.js";
@@ -78,7 +77,8 @@ export interface PtyRuntimePort {
 export type AppContext = {
   // Mutable state — mutated in place: ctx.state = ..., ctx.model = ..., etc.
   state: AppState;
-  furyPlans?: FuryPlansView | null;
+  furyYaml: Map<string, string | null>;
+  furyApprovalBusy: Set<string>;
   model: WorkspaceShellModel;
   config: CraigConfig;
   enabledRunnerIds: RunnerType[];

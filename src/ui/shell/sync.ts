@@ -1,3 +1,4 @@
+import { taskFuryPlans, inspectedFury, furyInspectionRows, isFurySelectable, furyDocumentLines } from "./fury-inspection.js";
 import { withRuntimeMutation } from "../../shell/runtime/mutation.js";
 import type { TaskCreationOptions } from "../../domain/task/index.js";
 import { createRootTaskAndSession } from "../../shell/delegation.js";
@@ -28,6 +29,7 @@ export function withTerminalView(ctx: AppContext, shell: ControlShellState): Con
 }
 
 export function resolveTerminalViewTabId(ctx: AppContext, shell: ControlShellState): string | null {
+  if (shell.activeTab === "inspection" && shell.openInspectionKind === "fury") return null;
   const selectedTask = getSelectedTask(ctx.model.tasks, shell);
   if (!selectedTask) {
     return shell.selectedPtyTabId;
@@ -145,8 +147,15 @@ export function getShellKeyOptions(ctx: AppContext, shell: ControlShellState) {
   const fileTreeRows = needsInspectionNavigation
     ? getVisibleFileTreeRows(selectedInspection?.fileRows ?? [], shell.collapsedFileTreePaths)
     : [];
+  const fury = taskFuryPlans(ctx.model, shell.selectedTaskId);
+  const selectedFury = inspectedFury(ctx.model, shell);
+  const pending = ctx.model.furyPendingPlans?.find(plan => ctx.model.tasks.some(task => task.id === plan.rootTaskId));
   return {
     leftItemIds: getLeftItemIds(ctx.model),
+    ...(pending ? { firstPendingFury: { taskId: pending.rootTaskId, planId: pending.id } } : {}),
+    furyPlanIds: [...fury].reverse().map(record => record.plan.id),
+    furyRowIds: furyInspectionRows(fury, shell).map(row => row.id).filter(isFurySelectable),
+    furyLineCount: selectedFury ? furyDocumentLines(selectedFury, shell.furyInspection?.document ?? "diagram", ctx.furyYaml.get(selectedFury.plan.definitionHash)).length : 0,
     centerTabIds: buildCenterTabIds(selectedTask, shell),
     ptyTabIds: selectedTask?.ptyTabs.map((tab) => tab.id) ?? [],
     filePathIds: selectedInspection?.filePaths ?? [],

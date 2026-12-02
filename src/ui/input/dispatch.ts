@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { RuntimeAcknowledgementUncertainError, RuntimeUpgradeRetryError } from "../../domain/runtime/errors.js";
-import { openFuryPlans, handleFuryPlansKey } from "../shell/fury-plans.js";
+import { approveInspectedFury, openFuryYaml } from "../shell/fury-plans.js";
 import path from "node:path";
 
 import { configService, PREVIEW_FEATURE_IDS } from "../../domain/config/index.js";
@@ -776,11 +776,6 @@ function handleCraigUpdateKey(ctx: AppContext, key: string): void {
 export function onKey(ctx: AppContext, name: unknown): void {
   const key = typeof name === "string" ? name : "";
 
-  if (ctx.state.mode === "main" && ctx.furyPlans) {
-    handleFuryPlansKey(ctx, key);
-    return;
-  }
-
   if (ctx.state.mode === "main" && ctx.state.shell.taskPromptInput !== null) {
     handlePromptKey(ctx, key);
     return;
@@ -792,11 +787,6 @@ export function onKey(ctx: AppContext, name: unknown): void {
   }
 
   if (ctx.state.mode === "main" && ctx.state.shell.inputMode === "control") {
-    if (configService.previews.isEnabled(ctx.config, "agentOrchestration") && ctx.state.shell.fileSearchQuery === null &&
-      (key === "f" || (isEnterKey(key) && ctx.state.shell.focusedRegion === "tasks" && ctx.state.shell.selectedLeftItemId === "fury-plans"))) {
-      openFuryPlans(ctx);
-      return;
-    }
     if (key === "F") {
       triggerFocusFlash(ctx);
       ctx.render();
@@ -813,6 +803,12 @@ export function onKey(ctx: AppContext, name: unknown): void {
 
   if (ctx.state.mode === "main") {
     const result = reduceMainKey(ctx.state.shell, key, getShellKeyOptions(ctx, ctx.state.shell));
+
+    if (result.furyIntent?.kind === "approve") {
+      void approveInspectedFury(ctx, result.furyIntent.planId);
+      return;
+    }
+    if (result.furyIntent?.kind === "yaml") void openFuryYaml(ctx, result.furyIntent.planId);
 
     if (result.exit) {
       ctx.exit(0);
@@ -1336,11 +1332,7 @@ function clearPendingTerminalKeySequence(ctx: AppContext): void {
 }
 
 export function onMouse(ctx: AppContext, name: unknown): void {
-  if (ctx.state.mode === "main" && ctx.furyPlans) {
-    const lines = getTerminalScrollLinesForMouseEvent(name);
-    for (let index = 0; index < Math.abs(lines); index++) handleFuryPlansKey(ctx, lines < 0 ? "UP" : "DOWN");
-    return;
-  }
+
   if (ctx.state.mode !== "main") {
     return;
   }

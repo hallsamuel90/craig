@@ -1,3 +1,4 @@
+import { taskFuryPlans, inspectedFury, furyInspectionRows, furyDocumentLines, type FuryPlanInspection } from "./fury-inspection.js";
 import type { FuryPlan } from "../../domain/orchestration/index.js";
 import path from "node:path";
 
@@ -141,6 +142,7 @@ export interface ShellData {
 
 export interface WorkspaceShellModel {
   furyPlansEnabled?: boolean;
+  furyPlanRecords?: FuryPlanInspection[];
   furyPendingPlans?: FuryPlan[];
   workspaces?: WorkspaceRecord[];
   repos: RepoRecord[];
@@ -176,6 +178,7 @@ export function buildShellData(
   state: ControlShellState,
   model: WorkspaceShellModel,
   activity?: AgentActivityPresentation,
+  furyYaml?: ReadonlyMap<string, string | null>,
 ): ShellData {
   const selectedWorkspace = resolveSelectedWorkspace(model, state);
   const selectedRepo = model.repos.find((repo) => repo.id === state.selectedRepoId) ?? model.repos[0] ?? null;
@@ -189,6 +192,9 @@ export function buildShellData(
   const isProjectTask = selectedTask?.type === "project";
   const runnerCounts = countRunners(model.tasks);
   const activeTabId = resolveDisplayActiveTab(state, selectedTask);
+  const furyRecords = taskFuryPlans(model, selectedTask?.id ?? null);
+  const fury = inspectedFury(model, state);
+  const document = state.furyInspection?.document ?? "diagram";
   const tabs = buildCenterTabs(state, selectedTask, activeTabId, activity);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? { id: "agent", label: "CODEX" };
   const selectedInspection = model.inspection?.taskId === selectedTask?.id ? model.inspection : null;
@@ -216,18 +222,20 @@ export function buildShellData(
             || state.selectedLeftItemId?.startsWith("new-task-workspace:")
             ? `r runner [${configService.runners.getDisplayName(state.selectedRunner)}]   Enter create task   Esc pause   ? help`
             : isTaskLeftItemId(state.selectedLeftItemId)
-            ? `n new task   ${model.furyPlansEnabled ? "f Fury plans   " : ""}Enter attach   X close task   Esc pause   ? help`
+            ? `n new task   ${furyRecords.length ? "f Fury   " : ""}Enter attach   X close task   Esc pause   ? help`
             : state.selectedLeftItemId?.startsWith("workspace:")
             ? "n new task   Enter select   X remove workspace   Esc pause   ? help"
             : state.selectedLeftItemId === "fury-plans"
-            ? "Enter review Fury plans   f Fury plans   Esc pause   ? help"
-            : `n new task   ${model.furyPlansEnabled ? "f Fury plans   " : ""}Enter select   Esc pause   ? help`
+            ? "Enter review Fury plan   Esc pause   ? help"
+            : `n new task   ${furyRecords.length ? "f Fury   " : ""}Enter select   Esc pause   ? help`
         : state.focusedRegion === "center"
           ? selectedTask === null
             ? "n new task   Tab tasks   Esc pause   ? help"
             : activeTabId === INSPECTION_TAB_ID
             ? "↑↓/wheel/PgUp/PgDn scroll   ←/→ switch   Tab inspector   Esc pause   ? help"
             : `+ new tab   a ${configService.runners.getDisplayName(state.centerTabRunner ?? (selectedTask?.runner ?? state.selectedRunner))}   r runner   t terminal   x close   Enter attach   Esc pause   ? help`
+          : state.inspectionMode === "fury"
+          ? `↑↓ select   Enter ${state.furyInspection?.row === "approve" && fury?.status === "pending" ? "approve plan" : "inspect"}   ←/→ mode   Tab switch pane   Esc pause`
           : state.inspectionMode === "review"
           ? isProjectTask
             ? "↑↓ targets   Enter open change   Wheel/PgUp/PgDn scroll   o open PR   R refresh checks   X close task   ←/→ mode   Esc pause   ? help"
@@ -243,7 +251,7 @@ export function buildShellData(
         : model.workspaceRoot,
       agent: agentLabel,
     },
-    leftTree: buildLeftTree(state, model, activity),
+    leftTree: buildLeftTree(state, model, activity).map(row => row.taskId && model.furyPendingPlans?.some(plan => plan.rootTaskId === row.taskId) ? { ...row, status: "• plan" } : row),
     runners: (model.enabledRunnerIds ?? ["codex", "cursor", "claude"]).map((runner) => renderRunnerRow(runner, runnerCounts[runner])),
     centerHeader: {
       tabLabel: state.workspaceBrowser ? "BROWSER" : activeTab.label,
@@ -251,10 +259,12 @@ export function buildShellData(
       repo: repoLabel,
       agent: agentLabel,
     },
-    centerTranscript: buildCenterTranscript(activeTabId, state, selectedRepo, selectedTask, state.workspaceBrowser, selectedInspection, selectedWorkspace),
+    centerTranscript: activeTabId === INSPECTION_TAB_ID && state.openInspectionKind === "fury" && fury
+      ? buildFuryTranscript(fury, document, state.furyInspection?.offset ?? 0, furyYaml?.get(fury.plan.definitionHash))
+      : buildCenterTranscript(activeTabId, state, selectedRepo, selectedTask, state.workspaceBrowser, selectedInspection, selectedWorkspace),
     tabs,
     rightContext: buildContextRows(selectedRepo, selectedTask),
-    rightInspection: buildInspectionSection(state, selectedTask, selectedInspection),
+    rightInspection: buildInspectionSection(state, selectedTask, selectedInspection, furyRecords),
   };
 }
 
@@ -616,9 +626,20 @@ function formatPtyTabLabel(tab: TaskPtyTabRecord): string {
 }
 
 function formatInspectionTabLabel(state: ControlShellState): string {
+  if (state.openInspectionKind === "fury") {
+    const document = state.furyInspection?.document;
+    return document === "yaml" ? "YAML" : document === "scope" ? "RESOLVED SCOPE" : document?.startsWith("step:") ? "WORKER SCOPE" : "DIAGRAM";
+  }
   const selectedPath = state.openInspectionKind === "diff" ? state.selectedDiffPath : state.selectedFilePath;
   const base = selectedPath ? path.basename(selectedPath) : state.inspectionMode.toUpperCase();
   return state.openInspectionKind === "diff" ? `${base} Δ` : base;
+}
+
+function buildFuryTranscript(record: FuryPlanInspection, document: string, offset: number, yaml?: string | null): ShellCenterLine[] {
+  const lines = furyDocumentLines(record, document, yaml);
+  return document === "yaml"
+    ? renderNumberedContentLines(lines, offset, "yaml")
+    : lines.slice(offset).map(text => ({ text }));
 }
 
 function buildFileTranscript(task: TaskRecord | null, inspection: TaskLocalInspection | null, scrollOffset: number): ShellCenterLine[] {
@@ -925,6 +946,7 @@ function buildInspectionSection(
   state: ControlShellState,
   task: TaskRecord | null,
   inspection: TaskLocalInspection | null,
+  furyRecords: FuryPlanInspection[],
 ): ShellInspectionSection | null {
   const effectiveTargetId = state.selectedProjectTargetId ?? task?.repoTargets?.[0]?.repoId ?? null;
   const selectedTarget = task?.type === "project" && effectiveTargetId
@@ -933,7 +955,10 @@ function buildInspectionSection(
   const effectivePr = task?.type === "project"
     ? buildAggregateProjectPullRequest(task.repoTargets ?? [])
     : selectedTarget?.pullRequest ?? (task ? getTaskPrimaryPr(task) : null);
-  const modeRows = [renderInspectionModeRow(state, effectivePr), { id: "mode-spacer", text: "", muted: true }];
+  const modeRows = [renderInspectionModeRow(state, effectivePr, furyRecords.length > 0), { id: "mode-spacer", text: "", muted: true }];
+  if (state.inspectionMode === "fury") {
+    return { title: "", rows: [...modeRows, ...furyInspectionRows(furyRecords, state)] };
+  }
   if (state.inspectionMode === "review") {
     const reviewRows = buildReviewInspectionRows(state, task, inspection);
     const changeRows = buildDiffInspectionRows(state, inspection);
@@ -963,11 +988,12 @@ function buildInspectionSection(
   };
 }
 
-function renderInspectionModeRow(state: ControlShellState, pr: PrBadgeDetail | null): ShellInspectionRow {
+function renderInspectionModeRow(state: ControlShellState, pr: PrBadgeDetail | null, hasFury: boolean): ShellInspectionRow {
   const mode = state.inspectionMode;
   const modes = [
     { label: "FILES", active: mode === "files" },
     { label: "REVIEW", active: mode === "review" },
+    ...(hasFury ? [{ label: "FURY", active: mode === "fury" }] : []),
   ];
   const segments: TerminalRowSegment[] = [];
   for (let i = 0; i < modes.length; i++) {

@@ -5,6 +5,8 @@ import path from "node:path";
 import type { CraigPaths } from "../../../state/craig-paths.js";
 import { atomicWriteJson } from "../../../shared/atomic-write.js";
 import { CraigError } from "../../error/index.js";
+import { parseFuryYaml, MAX_FURY_DEFINITION_BYTES } from "./parser.js";
+import { validateFuryDefinition } from "./validate.js";
 import { withFuryLock } from "../adapters/fury-lock.js";
 import type { FuryApproval, FuryPlan, HumanReviewCheckpoint, FuryRun } from "./runtime-types.js";
 
@@ -28,6 +30,37 @@ export async function persistFuryDefinition(paths: CraigPaths, hash: string, sou
   await writeFile(file, source, { encoding: "utf8", flag: "wx" }).catch((error: unknown) => {
     if (!isMissingCode(error, "EEXIST")) throw error;
   });
+}
+
+export async function readFuryDefinition(paths: CraigPaths, hash: string): Promise<string> {
+  if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("Invalid Fury definition hash.");
+  const file = path.join(furyDirs(paths).definitions, `${hash}.yaml`);
+  const source = await readFile(file, "utf8");
+  if (Buffer.byteLength(source) > MAX_FURY_DEFINITION_BYTES ||
+      validateFuryDefinition(parseFuryYaml(source, file), file).hash !== hash) {
+    throw new Error("Saved Fury definition does not match this plan.");
+  }
+  return source;
+}
+
+export async function listFuryPlanInspections(paths: CraigPaths) {
+  const [plans, runs] = await Promise.all([listFuryPlans(paths), listFuryRuns(paths)]);
+  const latest = new Map(plans.map(plan => [planSourceKey(plan), plan.id]));
+  const runsByPlan = new Map(runs.map(run => [run.planId, run]));
+  return Promise.all(plans.map(async plan => {
+    const approval = await readApprovalIfPresent(paths, plan.id);
+    const run = runsByPlan.get(plan.id);
+    return {
+      plan,
+      status: run?.planHash === plan.planHash ? `run:${run.state}` as const
+        : approval?.planHash === plan.planHash ? "approved" as const
+        : latest.get(planSourceKey(plan)) === plan.id ? "pending" as const : "superseded" as const,
+    };
+  }));
+}
+
+function planSourceKey(plan: FuryPlan): string {
+  return `${plan.rootTaskId}\0${plan.sourceFile}`;
 }
 
 export async function createFuryPlan(paths: CraigPaths, plan: FuryPlan): Promise<FuryPlan> {
@@ -77,6 +110,7 @@ export async function listPendingFuryPlans(paths: CraigPaths): Promise<FuryPlan[
 export async function approveFuryPlan(
   paths: CraigPaths,
   approval: FuryApproval,
+  requireLatest = false,
 ): Promise<{ approval: FuryApproval; created: boolean }> {
   return withFuryLock(paths, async () => {
     const plan = await readFuryPlan(paths, approval.planId);
@@ -87,6 +121,9 @@ export async function approveFuryPlan(
         throw new CraigError("FURY_STATE_CONFLICT", `Fury plan ${approval.planId} changed after approval.`, {});
       }
       return { approval: existing, created: false };
+    }
+    if (requireLatest && (await listFuryPlans(paths)).filter(candidate => planSourceKey(candidate) === planSourceKey(plan)).at(-1)?.id !== plan.id) {
+      throw new CraigError("FURY_STATE_CONFLICT", "This plan was replaced. Review the new revision before approving.", {});
     }
     await mkdir(furyDirs(paths).approvals, { recursive: true });
     await atomicWriteJson(approvalPath(paths, approval.planId), approval);

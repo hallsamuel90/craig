@@ -133,7 +133,7 @@ export async function approvePlan(
     schemaVersion: 1 as const, planId: plan.id, planHash: plan.planHash,
     approvedBy: actor, approvedAt: new Date().toISOString(),
   };
-  const result = await approveFuryPlan(paths, requested);
+  const result = await approveFuryPlan(paths, requested, expectedPlanHash !== undefined);
   try {
     await appendEvent(paths, {
       id: `${plan.id}:fury.plan.approved`, taskId: plan.rootTaskId, type: "fury.plan.approved",

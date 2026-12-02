@@ -8,7 +8,7 @@ import type { WorkspaceShellModel } from "./data.js";
 import { restoreShellState, getLeftItemIds } from "../state.js";
 import type { ControlShellState } from "../state.js";
 import { configService } from "../../domain/config/index.js";
-import { ensureTaskCapabilities, listFuryReviews, listPendingFuryPlans } from "../../domain/orchestration/index.js";
+import { ensureTaskCapabilities, listFuryReviews, listFuryPlanInspections } from "../../domain/orchestration/index.js";
 
 export async function loadWorkspaceShellModel(
   workspaceRoot: string,
@@ -37,10 +37,11 @@ export async function loadWorkspaceShellModel(
     }
     taskResult = await taskService.listTasks(paths);
   }
-  const [pendingPlans, reviews] = await Promise.all([
-    configService.previews.isEnabled(config, "agentOrchestration") ? listPendingFuryPlans(paths) : [],
+  const [furyPlanRecords, reviews] = await Promise.all([
+    configService.previews.isEnabled(config, "agentOrchestration") ? listFuryPlanInspections(paths) : [],
     listFuryReviews(paths),
   ]);
+  const pendingPlans = furyPlanRecords.filter(record => record.status === "pending").map(record => record.plan);
   furyApprovalCount = (configService.previews.isEnabled(config, "agentOrchestration") ? pendingPlans.length : 0) +
     reviews.filter((review) => review.state === "waiting_for_review" || review.state === "changes_requested").length;
   const selectedTask = resolveSelectedTaskForInspection(taskResult.tasks, shell);
@@ -58,6 +59,7 @@ export async function loadWorkspaceShellModel(
     tasks: taskResult.tasks,
     inspection,
     furyApprovalCount,
+    furyPlanRecords,
     furyPendingPlans: pendingPlans,
     furyPlansEnabled: configService.previews.isEnabled(config, "agentOrchestration"),
     ...(Object.keys(agentCapabilityTokens).length > 0 ? { agentCapabilityTokens } : {}),
