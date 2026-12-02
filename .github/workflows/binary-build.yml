@@ -80,7 +80,7 @@ jobs:
       - run: pnpm binary:audit
       - run: pnpm binary:smoke
       - name: Ghostty preview against the relocated native executable
-        run: pnpm verify:artifact --executable .craig/binary-build/craig --profile soak --report dist/binary/terminal-soak.json
+        run: pnpm verify:artifact --executable .craig/binary-build/craig --profile soak --startup-first ghostty --report dist/binary/terminal-soak.json
       - name: Prepare offline candidate (never uploads release assets)
         env:
           POLICY: ${{ inputs.policy || 'notarized' }}

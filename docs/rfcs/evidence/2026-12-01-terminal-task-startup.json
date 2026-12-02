@@ -1,0 +1,79 @@
+{
+  "recordedAt": "2026-12-01",
+  "platform": "darwin-arm64",
+  "driverNode": "v24.12.0",
+  "fixture": "Built CLI entrypoint task creation with a stub agent, fresh temporary workspace/home, no Git remote.",
+  "limits": [
+    "Single diagnostic run per order; concurrent local verification may affect timings.",
+    "Includes full runtime startup for the first task. Does not isolate parser compilation.",
+    "Does not reproduce the reported long delay in a real repository or identify its cause."
+  ],
+  "runs": [
+    {
+      "startupFirst": "xterm",
+      "taskStartup": [
+        {
+          "backend": "xterm",
+          "runtime": "cold",
+          "emulator": "cold",
+          "createMs": 2195.8891250000006,
+          "agentReadyMs": 2294.7105410000004
+        },
+        {
+          "backend": "xterm",
+          "runtime": "warm",
+          "emulator": "warm",
+          "createMs": 204.9359169999998,
+          "agentReadyMs": 210.66483299999982
+        },
+        {
+          "backend": "ghostty",
+          "runtime": "warm",
+          "emulator": "cold",
+          "createMs": 211.11412500000006,
+          "agentReadyMs": 216.97204199999942
+        },
+        {
+          "backend": "ghostty",
+          "runtime": "warm",
+          "emulator": "warm",
+          "createMs": 204.69495800000004,
+          "agentReadyMs": 209.15229100000033
+        }
+      ]
+    },
+    {
+      "startupFirst": "ghostty",
+      "taskStartup": [
+        {
+          "backend": "ghostty",
+          "runtime": "cold",
+          "emulator": "cold",
+          "createMs": 2226.276083,
+          "agentReadyMs": 2336.250041
+        },
+        {
+          "backend": "ghostty",
+          "runtime": "warm",
+          "emulator": "warm",
+          "createMs": 214.0411670000003,
+          "agentReadyMs": 217.92754200000036
+        },
+        {
+          "backend": "xterm",
+          "runtime": "warm",
+          "emulator": "cold",
+          "createMs": 221.39716700000008,
+          "agentReadyMs": 230.82008300000052
+        },
+        {
+          "backend": "xterm",
+          "runtime": "warm",
+          "emulator": "warm",
+          "createMs": 198.03708300000017,
+          "agentReadyMs": 224.87575000000015
+        }
+      ]
+    }
+  ]
+}

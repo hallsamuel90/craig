@@ -129,6 +129,7 @@ export function createGhosttyEmulator(size: TerminalSize, options: TerminalEmula
       scrollback = lines;
     };
     return {
+      backend: "ghostty",
       write(chunk) {
         return enqueue(async () => {
           // Output always updates the active screen, independent of which
