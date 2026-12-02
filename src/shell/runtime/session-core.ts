@@ -267,6 +267,7 @@ export class PtyRuntime {
 
     return {
       status: session.status,
+      ...(session.terminal.backend ? { backend: session.terminal.backend } : {}),
       rows: getRenderedRows(session),
       error: session.error,
       scrolledBack: session.scrollbackLines > 0,
@@ -281,7 +282,7 @@ export class PtyRuntime {
   getViewAt(tabId: string, scrollbackLines = 0): TerminalViewState {
     const session = this.sessions.get(tabId);
     if (!session) return this.getViewState(null);
-    return { status: session.status, rows: session.terminal.renderRows(Math.max(0, Math.min(session.terminal.getScrollbackLength(), scrollbackLines))), error: session.error, scrolledBack: scrollbackLines > 0 };
+    return { status: session.status, ...(session.terminal.backend ? { backend: session.terminal.backend } : {}), rows: session.terminal.renderRows(Math.max(0, Math.min(session.terminal.getScrollbackLength(), scrollbackLines))), error: session.error, scrolledBack: scrollbackLines > 0 };
   }
 
   getScreenText(tabId: string): string | null {

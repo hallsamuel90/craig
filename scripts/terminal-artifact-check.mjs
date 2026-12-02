@@ -19,8 +19,9 @@ async function until(checkReady, label, timeout = 15000) {
 
 // Built-ins only: the binary thread can use exactly this driver against its
 // executable without importing Craig source or the checkout's native addon.
-export async function verifyTerminalArtifact({ executable, profile = "quick" }) {
+export async function verifyTerminalArtifact({ executable, profile = "quick", startupFirst = "xterm" }) {
   let target = resolve(executable);
+  check(["xterm", "ghostty"].includes(startupFirst), "Startup backend must be xterm or ghostty");
   check(["quick", "soak"].includes(profile), "Profile must be quick or soak");
   const temporary = await mkdtemp(join(tmpdir(), "craig-artifact-check-"));
   const root = await realpath(temporary);
@@ -173,7 +174,7 @@ export async function verifyTerminalArtifact({ executable, profile = "quick" }) 
     rpc.close();
     // Exercise ordinary CLI self-bootstrap too. Direct __craig-daemon startup
     // alone would miss executable argv/entrypoint regressions in a binary.
-    await configure(true);
+    await configure(false);
     const bin = join(root, "bin");
     await mkdir(bin);
     const stub = join(bin, "codex");
@@ -184,26 +185,40 @@ export async function verifyTerminalArtifact({ executable, profile = "quick" }) 
     const repoId = repos.data?.repos?.[0]?.id;
     check(typeof repoId === "string", "Missing isolated repository ID");
     bootstrapAttempted = true;
-    const created = JSON.parse((await run(target, ["--json", "task", "new", "--repo", repoId, "--runner", "codex", "Artifact bootstrap check"])).stdout).data;
-    check(typeof created?.agentTabId === "string", "Task creation did not return its agent tab");
-    bootstrappedPid = Number(await readFile(join(root, ".craig/runtime/pty-daemon.pid"), "utf8"));
-    check(Number.isInteger(bootstrappedPid) && bootstrappedPid > 0, "Missing self-bootstrapped daemon PID");
-    const control = await readFile(join(root, ".craig/runtime/control.json"), "utf8").then(JSON.parse).catch(error => { if (error.code === "ENOENT") return null; throw error; });
-    rpc = await until(() => connectRpc(control?.endpoint ?? endpoint).catch(() => null), "CLI self-bootstrapped daemon");
-    await rpc.request({ type: "ensureSession", taskId: created.taskId, tabId: created.agentTabId, size: { columns: 160, rows: 24 }, spec: { cwd: created.worktreePath, command: [] } });
-    await waitText(created.agentTabId, "PEER_READY:");
-    await send({ type: "identity", id: "bootstrap" });
-    const bootFrame = text(await waitText(created.agentTabId, "bootstrap:CWD_HASH:"));
-    check(bootFrame.includes(`bootstrap:CWD_HASH:${createHash("sha256").update(await realpath(created.worktreePath)).digest("hex")}`), "Self-bootstrapped agent started outside its task worktree");
-    const agentPid = Number(bootFrame.match(/bootstrap:PID:(\d+)/)?.[1]);
-    check(Number.isInteger(agentPid) && agentPid > 0, "Missing bootstrapped agent PID");
-    await send({ type: "query", fragmented: true });
-    await waitText(created.agentTabId, `QUERY:${Buffer.from("\x1b[3;7R").toString("hex")}`);
+    const taskStartup = [];
+    const bootstrapPids = [];
+    const startupOrder = startupFirst === "ghostty" ? [true, true, false, false] : [false, false, true, true];
+    for (const [index, enabled] of startupOrder.entries()) {
+      await configure(enabled);
+      const started = performance.now();
+      const created = JSON.parse((await run(target, ["--json", "task", "new", "--repo", repoId, "--runner", "codex", "Artifact bootstrap check"])).stdout).data;
+      const createMs = performance.now() - started;
+      check(typeof created?.agentTabId === "string", "Task creation did not return its agent tab");
+      bootstrappedPid = Number(await readFile(join(root, ".craig/runtime/pty-daemon.pid"), "utf8"));
+      check(Number.isInteger(bootstrappedPid) && bootstrappedPid > 0, "Missing self-bootstrapped daemon PID");
+      const control = await readFile(join(root, ".craig/runtime/control.json"), "utf8").then(JSON.parse).catch(error => { if (error.code === "ENOENT") return null; throw error; });
+      rpc?.close();
+      rpc = await until(() => connectRpc(control?.endpoint ?? endpoint).catch(() => null), "CLI self-bootstrapped daemon");
+      await rpc.request({ type: "ensureSession", taskId: created.taskId, tabId: created.agentTabId, size: { columns: 160, rows: 24 }, spec: { cwd: created.worktreePath, command: [] } });
+      const ready = await waitText(created.agentTabId, "PEER_READY:");
+      const backend = enabled ? "ghostty" : "xterm";
+      check(ready.backend === backend, `Task creation reports wrong backend: ${ready.backend}`);
+      taskStartup.push({ backend, runtime: index === 0 ? "cold" : "warm", emulator: index % 2 === 1 ? "warm" : "cold", createMs, agentReadyMs: performance.now() - started });
+      await send({ type: "identity", id: "bootstrap" });
+      const bootFrame = text(await waitText(created.agentTabId, "bootstrap:CWD_HASH:"));
+      check(bootFrame.includes(`bootstrap:CWD_HASH:${createHash("sha256").update(await realpath(created.worktreePath)).digest("hex")}`), "Self-bootstrapped agent started outside its task worktree");
+      const agentPid = Number(bootFrame.match(/bootstrap:PID:(\d+)/)?.[1]);
+      check(Number.isInteger(agentPid) && agentPid > 0, "Missing bootstrapped agent PID");
+      bootstrapPids.push(agentPid);
+      await send({ type: "query", fragmented: enabled });
+      await waitText(created.agentTabId, `QUERY:${Buffer.from(enabled ? "\x1b[3;7R" : "\x1b[1;1R").toString("hex")}`);
+    }
+
     await run(target, ["__craig-daemon-shutdown", root]);
     await until(() => !isAlive(bootstrappedPid), "self-bootstrapped daemon shutdown", 5000);
-    await until(() => !isAlive(agentPid), "self-bootstrapped agent cleanup", 5000);
+    for (const pid of bootstrapPids) await until(() => !isAlive(pid), "self-bootstrapped agent cleanup", 5000);
     const sorted = [...latencies].sort((a, b) => a - b);
-    return { artifact: basename(target), profile, platform: `${process.platform}-${process.arch}`, driverNode: process.version, relocated, cliSelfBootstrap: true, cases,
+    return { artifact: basename(target), profile, platform: `${process.platform}-${process.arch}`, driverNode: process.version, relocated, cliSelfBootstrap: true, startupFirst, taskStartup, cases,
       daemonPingMs: { p95: sorted[Math.ceil(sorted.length * 0.95) - 1], max: Math.max(...latencies) },
       isolation: "fresh unrelated workspace; fetch preload for Node-compatible targets; use an external network sandbox for native binary offline proof" };
   } catch (error) {
@@ -279,9 +294,10 @@ function connectRpc(endpoint) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const executable = args[args.indexOf("--executable") + 1];
-  if (!args.includes("--executable") || !executable) throw new Error("Usage: node scripts/terminal-artifact-check.mjs --executable /absolute/craig [--profile quick|soak] [--report report.json]");
+  if (!args.includes("--executable") || !executable) throw new Error("Usage: node scripts/terminal-artifact-check.mjs --executable /absolute/craig [--profile quick|soak] [--startup-first xterm|ghostty] [--report report.json]");
   const profile = args.includes("--profile") ? args[args.indexOf("--profile") + 1] : "quick";
-  const report = await verifyTerminalArtifact({ executable, profile });
+  const startupFirst = args.includes("--startup-first") ? args[args.indexOf("--startup-first") + 1] : "xterm";
+  const report = await verifyTerminalArtifact({ executable, profile, startupFirst });
   if (args.includes("--report")) {
     const file = resolve(args[args.indexOf("--report") + 1]);
     await mkdir(resolve(file, ".."), { recursive: true });

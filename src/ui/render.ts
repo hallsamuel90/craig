@@ -488,7 +488,7 @@ function renderFramedCenterRegion(viewport: Viewport, data: ShellData, options: 
   const content = data.centerHeader.tabLabel === "BROWSER" || !isPtyTab(activeTabId)
     ? data.centerTranscript.map((line) => ({ ...line }))
     : renderTerminalSurface(data);
-  const context = [data.centerHeader.repo, data.centerHeader.taskId].filter(Boolean).join(" · ");
+  const context = [terminalBackendLabel(data), data.centerHeader.repo, data.centerHeader.taskId].filter(Boolean).join(" · ");
   const title = renderTabLine(data.tabs, color, data.focusedRegion === "center");
   const rows = framePanel([{ text: context, tone: "muted" }, ...content], title, bounds, data.focusedRegion === "center", color, "center", data.inputMode === "terminal");
   return { row: bounds.row, column: bounds.column, width: bounds.width, rows };
@@ -642,6 +642,12 @@ function toCenterLines(data: ShellData, width: number, height: number, color: bo
   return fitLines([...toCenterHeaderLines(data, width, color), ...body], height);
 }
 
+function terminalBackendLabel(data: ShellData): string {
+  const activeTab = data.tabs.find((tab) => tab.active)?.id ?? "agent";
+  if (data.centerHeader.tabLabel === "BROWSER" || !isPtyTab(activeTab) || data.terminal.status === "idle") return "";
+  return data.terminal.backend === "ghostty" ? "ghostty" : data.terminal.backend === "xterm" ? "xterm" : "backend unknown";
+}
+
 function toCenterHeaderLines(data: ShellData, width: number, color: boolean): SurfaceLine[] {
   const contentWidth = width - 2; // renderSurfaceSegment prepends a 2-char inset
   const activeTab = data.tabs.find((tab) => tab.active)?.label ?? "AGENT";
@@ -650,9 +656,10 @@ function toCenterHeaderLines(data: ShellData, width: number, color: boolean): Su
   const underlineChars = "─".repeat(Math.max(0, underlineWidth));
   const underline = `${" ".repeat(tabOffset)}${data.inputMode === "terminal" ? green(underlineChars, color, PALETTE.panelBg) : accent(underlineChars, color, PALETTE.panelMuted)}`;
   const header = [
+    terminalBackendLabel(data),
     `${accent(data.centerHeader.tabLabel, color, PALETTE.panelBg)}  ${data.centerHeader.taskId}`,
     data.centerHeader.repo,
-  ].join(" · ");
+  ].filter(Boolean).join(" · ");
 
   const tabLineText = renderTabLine(data.tabs, color, data.focusedRegion === "center");
   const ENGAGED_LABEL = " engaged ";

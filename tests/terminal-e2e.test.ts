@@ -737,13 +737,14 @@ setInterval(() => {}, 1000);
       await secondOutput.waitFor("> Resume workspace", 15_000);
       second.write("\r");
       await secondOutput.waitForLatestFrame(["codex_stub_started", "codex_stub_bottom_bar"]);
+      // Check the retained terminal before quit may replace it with a menu.
+      expect(secondOutput.latestFrame()).toContain("codex_stub_bottom_bar");
       second.write("\u001D");
       second.write("q");
       await delay(500);
 
       const launchCount = await readFile(launchFile, "utf8");
       expect(launchCount.trim()).toBe("1");
-      expect(secondOutput.latestFrame()).toContain("codex_stub_bottom_bar");
     } finally {
       await cleanupTerminalWorkspace(workspaceRoot);
     }

@@ -18,6 +18,18 @@ function contentCenter(line: string): number {
 }
 
 describe("terminal shell renderer", () => {
+  test.each(["xterm", "ghostty", undefined] as const)("shows the session backend %s in both layouts", (backend) => {
+    const data = getMockShellData({ terminal: { status: "running", ...(backend ? { backend } : {}), rows: [], error: null } });
+    const label = backend === "ghostty" ? "ghostty" : backend === "xterm" ? "xterm" : "backend unknown";
+    for (const panelPolish of [true, false]) {
+      const frame = renderMainShellPresentation(MIN_VIEWPORT, data, { color: false, panelPolish });
+      expect(frame.center.rows.join("\n")).toContain(label);
+      data.centerHeader.tabLabel = "BROWSER";
+      expect(renderMainShellPresentation(MIN_VIEWPORT, data, { color: false, panelPolish }).center.rows.join("\n")).not.toContain(label);
+      data.centerHeader.tabLabel = "AGENT";
+    }
+  });
+
   test("uses the framed layout and shared workspace menus by default", () => {
     const data = getMockShellData();
     expect(renderMainShellPresentation(MIN_VIEWPORT, data)).toEqual(renderMainShellPresentation(MIN_VIEWPORT, data, { panelPolish: true }));
@@ -1402,6 +1414,7 @@ describe("terminal shell renderer", () => {
         activeTab: "terminal",
         terminal: {
           status: "running",
+          backend: "xterm",
           rows: [
             { segments: [{ text: "$ pwd" }] },
             { segments: [{ text: "/home/developer/workspaces/craig/boston-v2" }] },
@@ -1412,7 +1425,7 @@ describe("terminal shell renderer", () => {
       { panelPolish: false, color: false },
     );
 
-    expect(frame).toContain("TERMINAL  task_20260430_02 · bug-fixes");
+    expect(frame).toContain("xterm · TERMINAL  task_20260430_02");
     expect(frame).toContain("TERMINAL   ↑↓/PgUp/PgDn scroll   Ctrl+] return to control");
     expect(frame).toContain("$ pwd");
     expect(frame).toContain("/home/developer/workspaces/");
