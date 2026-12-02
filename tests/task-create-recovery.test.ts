@@ -100,7 +100,10 @@ await writeFile(path.join(root,'checkpoint.json'),JSON.stringify(operation));if(
       // An early replacement failure must surface its cause, not a wait timeout.
       await Promise.race([
         draining,
-        observed.then((outcome) => { throw new Error(`Replacement ended before drain admission: ${JSON.stringify(outcome, (_key, value: unknown) => value instanceof Error ? value.message : value)}`); }),
+        observed.then((outcome) => {
+          const details = "error" in outcome ? String(outcome.error) : JSON.stringify(outcome.result);
+          throw new Error(`Replacement ended before drain admission: ${details}`);
+        }),
       ]);
       expect((await readPrivateRecord<{ state: string }>(path.join(paths.runtimeDir, "upgrade.json")))?.state).toBe("prepared");
       expect((await drainObserver.request({ type: "ping" })).lifecycle).toBe("draining");
