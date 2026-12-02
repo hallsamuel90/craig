@@ -13,8 +13,11 @@ export function runtimeRequest(socketPath: string, input: Record<string, unknown
   return new Promise((resolve, reject) => {
     const socket = createConnection(socketPath);
     let buffer = "";
+    let settled = false;
     const timeout = setTimeout(() => finish(new Error("Workspace runtime is unresponsive; its owner is preserved.")), timeoutMs);
     const finish = (error?: Error, value?: RuntimeHello & { ok: boolean }) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timeout);
       socket.destroy();
       if (error) reject(error); else resolve(value!);
@@ -23,11 +26,18 @@ export function runtimeRequest(socketPath: string, input: Record<string, unknown
     socket.on("connect", () => socket.write(`${JSON.stringify({ ...input, id: 1 })}\n`));
     socket.on("data", (chunk) => {
       buffer += String(chunk);
-      if (!buffer.includes("\n")) return;
-      try { finish(undefined, JSON.parse(buffer.slice(0, buffer.indexOf("\n")))); }
-      catch { finish(new Error("Malformed runtime response.")); }
+      while (buffer.includes("\n")) {
+        const end = buffer.indexOf("\n");
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 1);
+        try {
+          const response = JSON.parse(line);
+          // Lifecycle/view events may precede discovery's acknowledgement.
+          if (response?.id === 1) { finish(undefined, response); return; }
+        } catch { finish(new Error("Malformed runtime response.")); return; }
+      }
     });
-    socket.on("end", () => { if (!buffer.includes("\n")) finish(new Error("Runtime disconnected before responding.")); });
+    socket.on("end", () => finish(new Error("Runtime disconnected before responding.")));
   });
 }
 export function processAlive(pid: number): boolean {
