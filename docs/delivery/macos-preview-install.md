@@ -13,6 +13,24 @@ is the conservative formula floor, not a claim of execution on every 14+ release
 Clean-machine, other macOS versions and offline Gatekeeper behavior are untested.
 No second Mac or new credentials are required to complete preparation.
 
+## Install the published preview
+
+The public Homebrew formula is now `craig-cli`; its executable remains `craig`.
+For a new installation:
+
+```sh
+brew install hallsamuel90/tap/craig-cli
+```
+
+After adding the tap, `brew install craig-cli` also works. Existing `craig`
+installations can use `brew update` then `brew migrate hallsamuel90/tap/craig`.
+The tap's `formula_renames.json` records this migration. The rename retains the
+same audited 0.23.0 release archive and checksum. Formula migration, public-tap
+reinstallation, `brew test` and strict audit were checked in a separate Homebrew
+prefix on this development Mac; this does not add clean-machine or notarization
+qualification. The preparation instructions below describe the publication gates
+for future release candidates.
+
 ## Prepare and review (no publication)
 
 PR #321 provides GitHub stable-release discovery. npm installations retain npm

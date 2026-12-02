@@ -171,4 +171,4 @@ pnpm binary:release:prepare --check-tap dist/combined/release-assets.json
 The check rereads the current main commit and canonical formula bytes. An old
 manifest for `Formula/craig.rb`, a moved base, or a changed formula hash requires
 new preparation and review. The combined candidate does not recreate the old
-formula or modify the tap's rename map or compatibility alias.
+formula or modify the tap's rename map.
