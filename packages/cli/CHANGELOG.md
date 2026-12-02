@@ -1,5 +1,12 @@
 # craig-cli
 
+## 0.23.1
+
+### Patch Changes
+
+- 2654393: Name the Homebrew formula craig-cli to match the npm package while keeping the executable named craig. Update offline recipe generation and installation guidance.
+- 9d62fd4: Show the active terminal session's actual Ghostty or xterm backend in the terminal header. Preserve the reported backend across output updates, scrolling and preview changes, and show an unknown label for older runtimes that do not report it.
+
 ## 0.23.0
 
 ### Minor Changes
