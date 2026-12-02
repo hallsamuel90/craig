@@ -109,6 +109,8 @@ The npm package is published as [`craig-cli`](https://www.npmjs.com/package/crai
 
 ### Terminal verification
 
+The terminal header reports the active session's actual **ghostty** or **xterm** backend. Changing the preview only affects new sessions; an older runtime that does not report its backend shows **backend unknown** rather than inferring it from the current toggle.
+
 `pnpm verify:terminal` runs seeded replay/differential checks, allocation churn, disposal races and real launcher E2E coverage. `pnpm package:smoke` also exercises the installed artifact through real PTYs with both backends.
 
 The standalone build prepares and embeds the same verified Wasm and license notices. Its CI runs the artifact soak; the gate can also be run directly:
@@ -117,6 +119,8 @@ The standalone build prepares and embeds the same verified Wasm and license noti
 pnpm verify:artifact --executable /absolute/path/to/craig --profile quick --report /tmp/terminal-report.json
 pnpm verify:artifact --executable /absolute/path/to/craig --profile soak --report /tmp/terminal-soak.json
 ```
+
+The report also records cold/warm CLI task creation and agent readiness for both backends. Use `--startup-first ghostty` to reverse the startup order; compare cold-runtime and warm-runtime measurements separately. The fixture has no Git remote, so these timings exclude remote fetch delays.
 
 The driver uses only Node built-ins, a host Node executable for its deterministic PTY peer, and Git. It creates an unrelated temporary workspace and tests replies, fragmented Unicode, paste, keys, output floods, resizing, links/styles, reconnect/toggle preservation and actual child-process cleanup. It also verifies that ordinary `task new` starts its own daemon and agent in the task worktree. Native ELF/Mach-O artifacts are copied into the temporary workspace before execution to expose relative build-directory dependencies. It does not call a model or require agent credentials. Its Node fetch preload is not a network-isolation proof for a native binary: use an external network sandbox for that check. This is also not proof of running without a separately installed Node runtime; the fixture intentionally uses host Node.
 

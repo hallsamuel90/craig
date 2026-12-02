@@ -79,6 +79,7 @@ type DaemonResponse =
 type DaemonOkResponse = Extract<DaemonResponse, { ok: true }>;
 
 interface TerminalViewPatch {
+  backend?: TerminalViewState["backend"];
   status: TerminalViewState["status"];
   error: string | null;
   scrolledBack: boolean;
@@ -630,6 +631,7 @@ export class DaemonPtyRuntimeClient {
       }
       this.viewCache.set(message.tabId, {
         status: message.patch.status,
+        ...(message.patch.backend ? { backend: message.patch.backend } : {}),
         rows,
         error: message.patch.error,
         scrolledBack: message.patch.scrolledBack,
@@ -1326,6 +1328,7 @@ function buildViewPatch(previous: ClientViewSubscription, view: TerminalViewStat
 
   return {
     status: view.status,
+    ...(view.backend ? { backend: view.backend } : {}),
     error: view.error,
     scrolledBack: view.scrolledBack ?? false,
     rowCount: view.rows.length,
@@ -1336,6 +1339,7 @@ function buildViewPatch(previous: ClientViewSubscription, view: TerminalViewStat
 function hasViewMetadataChanged(previous: TerminalViewState | null, view: TerminalViewState): boolean {
   return !previous ||
     previous.status !== view.status ||
+    previous.backend !== view.backend ||
     previous.error !== view.error ||
     (previous.scrolledBack ?? false) !== (view.scrolledBack ?? false) ||
     previous.rows.length !== view.rows.length;
@@ -1343,9 +1347,10 @@ function hasViewMetadataChanged(previous: TerminalViewState | null, view: Termin
 
 function hasPatchMetadataChanged(
   previous: TerminalViewState,
-  patch: Pick<TerminalViewPatch, "status" | "error" | "scrolledBack" | "rowCount">,
+  patch: Pick<TerminalViewPatch, "status" | "backend" | "error" | "scrolledBack" | "rowCount">,
 ): boolean {
   return previous.status !== patch.status ||
+    previous.backend !== patch.backend ||
     previous.error !== patch.error ||
     (previous.scrolledBack ?? false) !== patch.scrolledBack ||
     previous.rows.length !== patch.rowCount;

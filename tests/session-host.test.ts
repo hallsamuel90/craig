@@ -34,6 +34,17 @@ async function fixture(options: SessionHostOptions = {}, command?: string[]) {
 const text = (view: unknown) => (view as TerminalViewState).rows.map((row) => row.segments.map((part) => part.text).join("")).join("\n");
 
 describe("session-host contract", () => {
+  test.each(["xterm", "ghostty"] as const)("reports actual %s backend through snapshots and views after a config change", async (backend) => {
+    const f = await fixture({}, [process.execPath, "-e", "setInterval(()=>{},1000)"]);
+    try {
+      expect((await f.ensure(backend)).view).toMatchObject({ backend });
+      await f.ensure(backend === "xterm" ? "ghostty" : "xterm");
+      expect((await f.request({ type: "snapshot", ...f.session })).view).toMatchObject({ backend });
+      const view = await f.request({ type: "acquireView", ...f.session, viewId: "backend-check", viewProof: "backend-check" });
+      expect(view.view).toMatchObject({ backend });
+    } finally { await f.close(); }
+  });
+
   test("creation replay retains an exited incarnation instead of relaunching it", async () => {
     const f = await fixture();
     try {

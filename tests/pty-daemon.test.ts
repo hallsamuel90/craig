@@ -88,10 +88,12 @@ describe("PTY daemon", () => {
       const client = await createDaemonPtyRuntime({ paths, workspaceRoot: root });
       try {
         await client.ensureSession("task_1", "task_1:agent", { columns: 80, rows: 24 });
+        expect(client.getViewState("task_1:agent").backend).toBe("xterm");
         processes[0]!.emitData("\x1b[3;7H\x1b[6n");
         await vi.waitFor(() => expect(processes[0]!.writes).toEqual(["\x1b[1;1R"]));
         await configService.save(paths, { previews: { ghosttyTerminal: true } });
         await client.ensureSession("task_1", "task_1:terminal", { columns: 80, rows: 24 });
+        expect(client.getViewState("task_1:terminal").backend).toBe("ghostty");
         processes[1]!.emitData("\x1b[3;7H\x1b[");
         processes[1]!.emitData("6n");
         await vi.waitFor(() => expect(processes[1]!.writes).toEqual(["\x1b[3;7R"]));
@@ -103,6 +105,7 @@ describe("PTY daemon", () => {
         await vi.waitFor(() => expect(processes[1]!.writes).toContain("\x1bOA"));
         client.write("\x1b[200~pasted line 1\npasted line 2\x1b[201~");
         await vi.waitFor(() => expect(processes[1]!.writes).toContain("\x1b[200~pasted line 1\npasted line 2\x1b[201~"));
+        expect(client.getViewState("task_1:terminal").backend).toBe("ghostty");
         // The daemon still publishes the existing row wire format.
         processes[1]!.emitData("\r\n\x1b[32mghostty-ready\x1b[0m");
         await vi.waitFor(() => expect(client.getViewState("task_1:terminal").rows.flatMap((row) => row.segments).some((segment) => segment.text.includes("ghostty-ready") && segment.style?.fg === "0dbc79")).toBe(true));
@@ -113,6 +116,9 @@ describe("PTY daemon", () => {
         await client.ensureSession("task_1", "task_1:terminal-2", { columns: 80, rows: 24 });
         processes[2]!.emitData("\x1b[3;7H\x1b[6n");
         await vi.waitFor(() => expect(processes[2]!.writes).toEqual(["\x1b[1;1R"]));
+        expect(client.getViewState("task_1:terminal-2").backend).toBe("xterm");
+        expect(client.getViewState("task_1:terminal").backend).toBe("ghostty");
+        expect(client.getViewState("task_1:agent").backend).toBe("xterm");
         expect(processes).toHaveLength(3);
       } finally { client.disposeAll(); }
     } finally {
