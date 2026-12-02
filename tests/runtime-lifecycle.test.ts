@@ -299,7 +299,15 @@ console.log('IDENTITY ' + JSON.stringify(identity()));
 rl.on('line', line => { if(line.startsWith('remember ')) { memory = line.slice(9); console.log('remembered'); }
 if(line === 'recall') { console.log('MEMORY ' + memory + ' ' + nonce); console.log('CURRENT ' + JSON.stringify(identity())); }
 if(line === 'finish') { for(let i=0;i<80;i++) console.log('scroll-line-' + i); console.log('FINAL ' + memory + ' ' + nonce); process.exit(0); } });`);
-    const child = spawn(process.execPath, [bundle, root], { cwd: root, env: { ...process.env, CRAIG_WORKSPACE_ROOT: root }, stdio: "pipe" });
+    // The launcher returns to a shell after the agent exits. Keep user/login
+    // profiles out of this fixture and expose when that final transition ends.
+    const shell = path.join(root, "fixture-shell");
+    await writeFile(shell, `#!/bin/sh
+if [ "$1" = "-lc" ]; then exec /bin/sh -c "$2"; fi
+printf 'FIXTURE_SHELL_READY\\n'
+exec /bin/sh
+`, { mode: 0o755 });
+    const child = spawn(process.execPath, [bundle, root], { cwd: root, env: { ...process.env, CRAIG_WORKSPACE_ROOT: root, SHELL: shell, ENV: "", PS1: "", PS2: "" }, stdio: "pipe" });
     let logs = ""; child.stderr.on("data", (chunk) => { logs += String(chunk); });
     const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
     const connect = () => createDaemonPtyRuntime({ paths, workspaceRoot: root, resolveSessionSpec: () => ({ cwd: root, command: [process.execPath, agent] }) });
@@ -329,6 +337,9 @@ if(line === 'finish') { for(let i=0;i<80;i++) console.log('scroll-line-' + i); c
       expect(after).toEqual(identity); process.kill(identity.pid, 0);
       second.write("finish\r");
       await vi.waitFor(() => expect(text(second!)).toContain(`FINAL state-only-in-agent-memory ${identity.nonce}`));
+      // Agent output alone does not prove that the fallback shell has started.
+      // Wait for its last write before scrolling to an absolute history boundary.
+      await vi.waitFor(() => expect(text(second!)).toContain("FIXTURE_SHELL_READY"));
       second.disposeAll(); second = await connect();
       await second.hydrateSessions(["task:agent"]);
       expect(text(second)).toContain(`FINAL state-only-in-agent-memory ${identity.nonce}`);
