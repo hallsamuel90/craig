@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
-import type { listFuryPlanInspections } from "../../domain/orchestration/index.js";
+import { compareFuryRevisions, previousFuryRevision, type FuryPlan, type listFuryPlanInspections } from "../../domain/orchestration/index.js";
 import { characterWidth } from "../render.js";
 import type { ControlShellState } from "../state.js";
 import type { ShellInspectionRow, WorkspaceShellModel } from "./data.js";
@@ -33,6 +33,7 @@ export function furyInspectionRows(records: FuryPlanInspection[], state: Control
       row(`plan:${record.plan.id}`, `${record.plan.name} · ${record.status}`)) : []),
     { id: "spacer", text: "", muted: true },
     row("diagram", "Diagram"), row("yaml", "Definition YAML"), row("scope", "Resolved scope"),
+    ...(priorInspectedRevision(records, current) ? [row("revision", "What changed")] : []),
     { id: "steps", text: "STEPS", muted: true },
     ...current.plan.steps.map(step => row(`step:${step.id}`, step.id)),
     { id: "actions", text: "ACTIONS", muted: true },
@@ -42,11 +43,28 @@ export function furyInspectionRows(records: FuryPlanInspection[], state: Control
 }
 
 export function isFurySelectable(id: string): boolean {
-  return ["diagram", "yaml", "scope", "approve"].includes(id) || id.startsWith("step:") || id.startsWith("plan:");
+  return ["diagram", "yaml", "scope", "revision", "approve"].includes(id) || id.startsWith("step:") || id.startsWith("plan:");
 }
 
-export function furyDocumentLines(record: FuryPlanInspection, document: string, yaml?: string | null): string[] {
+export function priorInspectedRevision(records: readonly FuryPlanInspection[], current: FuryPlanInspection) {
+  return previousFuryRevision(current.plan, records.map(record => record.plan));
+}
+
+export function furyDocumentLines(record: FuryPlanInspection, document: string, yaml?: string | null, previous?: FuryPlan): string[] {
   const { plan } = record;
+  if (document === "revision") {
+    if (!previous) return ["No previous revision for this plan."];
+    const changes = compareFuryRevisions(previous, plan);
+    return wrapped([
+      "Changes from previous revision", "",
+      `Previous: ${previous.name} (${previous.planHash.slice(0, 8)})`,
+      `Current:  ${plan.name} (${plan.planHash.slice(0, 8)})`, "",
+      ...(changes.length ? changes.flatMap(change => [
+        change.label,
+        ...(change.before !== undefined ? [`  Before: ${change.before}`, `  After:  ${change.after}`] : []), "",
+      ]) : ["No changes to resolved scope."]),
+    ]);
+  }
   if (document === "diagram") {
     const fork = simpleFork(record);
     const ids = new Map(plan.steps.map((step, index) => [step.id, index + 1]));

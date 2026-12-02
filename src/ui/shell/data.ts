@@ -1,4 +1,4 @@
-import { taskFuryPlans, inspectedFury, furyInspectionRows, furyDocumentLines, type FuryPlanInspection } from "./fury-inspection.js";
+import { taskFuryPlans, inspectedFury, furyInspectionRows, priorInspectedRevision, furyDocumentLines, type FuryPlanInspection } from "./fury-inspection.js";
 import type { FuryPlan } from "../../domain/orchestration/index.js";
 import path from "node:path";
 
@@ -260,7 +260,7 @@ export function buildShellData(
       agent: agentLabel,
     },
     centerTranscript: activeTabId === INSPECTION_TAB_ID && state.openInspectionKind === "fury" && fury
-      ? buildFuryTranscript(fury, document, state.furyInspection?.offset ?? 0, furyYaml?.get(fury.plan.definitionHash))
+      ? buildFuryTranscript(fury, document, state.furyInspection?.offset ?? 0, furyYaml?.get(fury.plan.definitionHash), priorInspectedRevision(furyRecords, fury))
       : buildCenterTranscript(activeTabId, state, selectedRepo, selectedTask, state.workspaceBrowser, selectedInspection, selectedWorkspace),
     tabs,
     rightContext: buildContextRows(selectedRepo, selectedTask),
@@ -628,15 +628,15 @@ function formatPtyTabLabel(tab: TaskPtyTabRecord): string {
 function formatInspectionTabLabel(state: ControlShellState): string {
   if (state.openInspectionKind === "fury") {
     const document = state.furyInspection?.document;
-    return document === "yaml" ? "YAML" : document === "scope" ? "RESOLVED SCOPE" : document?.startsWith("step:") ? "WORKER SCOPE" : "DIAGRAM";
+    return document === "yaml" ? "YAML" : document === "revision" ? "WHAT CHANGED" : document === "scope" ? "RESOLVED SCOPE" : document?.startsWith("step:") ? "WORKER SCOPE" : "DIAGRAM";
   }
   const selectedPath = state.openInspectionKind === "diff" ? state.selectedDiffPath : state.selectedFilePath;
   const base = selectedPath ? path.basename(selectedPath) : state.inspectionMode.toUpperCase();
   return state.openInspectionKind === "diff" ? `${base} Δ` : base;
 }
 
-function buildFuryTranscript(record: FuryPlanInspection, document: string, offset: number, yaml?: string | null): ShellCenterLine[] {
-  const lines = furyDocumentLines(record, document, yaml);
+function buildFuryTranscript(record: FuryPlanInspection, document: string, offset: number, yaml: string | null | undefined, previous: FuryPlan | undefined): ShellCenterLine[] {
+  const lines = furyDocumentLines(record, document, yaml, previous);
   return document === "yaml"
     ? renderNumberedContentLines(lines, offset, "yaml")
     : lines.slice(offset).map(text => ({ text }));

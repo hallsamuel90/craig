@@ -87,7 +87,11 @@ This changes the UI interaction, not the approval policy. Mandatory human approv
 
 A plan-level `Request changes` action is desirable but is not already implemented by the runtime review APIs. Existing request-changes decisions belong to checkpoints inside running Furies. Do not send pre-run feedback to those records, create a fake review, or reuse task creation state to compose feedback.
 
-Deliver plan feedback as a later explicit slice: a scoped composer using Craig's prompt-input treatment, durable delivery to the planning task's exact agent tab, attributed plan revision, retry/replay safety, and a revised-plan indication. Keep the composer distinct from `taskPromptInput` so submitting cannot create a task. Compare previous/current resolved plans to show what changed. No rejection or revocation semantics should be implied until defined.
+For plans with a previous immutable revision from the same task and source, open **What changed** in the existing inspection tab. Compare resolved inputs, limits, worker scope, dependencies, and human checkpoints. A new path starts a new lineage. A comparison has no effect on approval.
+
+Next, add a scoped composer using Craig's prompt-input treatment. Keep its state distinct from `taskPromptInput` so submitting cannot create a task. Bind each submission to the reviewed plan ID/hash and the exact `createdBy.agentTabId`, validated against the root task. If the plan was authored by a human or the original tab is gone, explain why feedback cannot be routed. Do not silently select a different agent.
+
+Record the feedback against that pending revision under the same lock as approval. The committed request is the source for durable prompt delivery, using one idempotency key per request. Check the outcome through the command receipt and surface uncertain delivery without automatically writing the prompt into the PTY again. Feedback does not revoke an approved plan, and a successor still needs its own approval.
 
 ## Architecture and data changes
 
@@ -115,10 +119,12 @@ Deliver plan feedback as a later explicit slice: a scoped composer using Craig's
 
 - `1.1` Source audit and interaction mapping: complete as design work. Runtime unchanged.
 - `1.2` Shared-renderer walkthrough of diagram/YAML/action rows: fixture prototype built and reviewed.
-- `1.3` Task-scoped inspection and single-action approval: implemented locally behind the existing preview toggle.
-- `2.1` Plan feedback and revision comparison: deferred until inspection and approval UX is accepted.
+- `1.3` Task-scoped inspection and single-action approval: implemented behind the existing preview toggle, under review in PR #331.
+- `2.1` Plan feedback and revision comparison: started on `craig/fury-plan-feedback`. Revision comparison is implemented locally. Feedback composition and delivery remain open.
 
 ### Verification summary
+
+- Revision comparison checks cover same-task and same-source predecessor selection, prompt changes, and opening a plan name and timeout comparison in the shared inspector without approving either revision. Feedback delivery is not implemented or verified.
 
 - The full suite passed (968 tests across 86 files). The seven targeted Fury checks passed again on the final source, along with typecheck, both builds, package audit and package smoke. Lint passed with the local, ignored `.context/` prototype and recording scripts excluded. The app-shell and real-terminal Fury checks passed. They exercise shared inspector navigation, reading the saved YAML after the source file changes, inspecting worker scope, one-action hash-bound approval, preserving the open document, stale revision rejection, and no run creation.
 
@@ -127,7 +133,7 @@ Deliver plan feedback as a later explicit slice: a scoped composer using Craig's
 
 ### Next resume point
 
-Try the implemented shared inspector in Craig, paying particular attention to the approval row. Use that feedback to decide whether to change approval again before starting `2.1`. Plan feedback, execution-dashboard expansion and automatic approval remain deferred.
+Continue `2.1` with the plan-level feedback composer and durable command receipt. Verify rejection for a replaced revision or unavailable author tab, serialization against approval, and crash/retry behavior without duplicate dispatch. Keep execution-dashboard expansion and automatic approval deferred.
 
 ## Rollout and handoff
 
@@ -174,4 +180,4 @@ Try the implemented shared inspector in Craig, paying particular attention to th
 - `[1.3]` The diagram exposes every worker/dependency/checkpoint, and the YAML is the saved definition associated with the resolved plan being approved.
 - `[1.3]` One deliberate action approves the exact inspected plan without a confirmation screen, preserves inspection context, and starts no workers.
 - `[1.3]` A revised or mismatched plan cannot inherit an approval. Agent self-approval and implicit launch remain prohibited.
-- `[2.1]` Plan feedback is revision-attributed and durably delivered exactly once, with an explicit receipt/uncertain outcome and fresh review of revisions.
+- `[2.1]` Plan feedback is revision-attributed and durably queued once per committed request, with a delivery receipt or explicit uncertain outcome and fresh review of revisions.
