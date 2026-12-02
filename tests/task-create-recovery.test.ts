@@ -42,6 +42,8 @@ test.each([["root", "admitted", "crash"], ["root", "provisioning_files", "crash"
   if (kind === "child") { await writeTaskRecord(root, { id: "task_parent", repoId: "repo_a", workspaceId: "workspace_repo_a", repoRoot: repo, worktreePath: repo }); await appendTaskId(paths, "task_parent"); }
   let fixtureController: ChildProcess | undefined;
   let pending: Promise<unknown> | undefined;
+  let drainObserver: RuntimeTransport | undefined;
+  let replacementOutcome: Promise<unknown> | undefined;
   try {
     // Start only the guard and host needed by the checkpoint controller.
     // A disposable default control adds unrelated native-watcher shutdown and
@@ -81,15 +83,27 @@ await writeFile(path.join(root,'checkpoint.json'),JSON.stringify(operation));if(
     const before = (await readTaskCreateOperation(paths, "fixture-operation"))!;
     expect((await readPrivateRecord<RuntimeRecord>(path.join(paths.runtimeDir, "control.json")))?.pid).toBe(fixtureController.pid);
     if (behavior !== "crash") {
+      let notifyDraining!: () => void;
+      const draining = new Promise<void>((resolve) => { notifyDraining = resolve; });
+      drainObserver = await RuntimeTransport.connect(getClientRuntimeEndpoint(paths).socketPath, (frame) => {
+        if (frame.type === "lifecycle" && frame.state === "draining") notifyDraining();
+      });
+      // Confirm the observer is registered before replacement can close admission.
+      expect((await drainObserver.request({ type: "ping" })).lifecycle).toBe("ready");
       const release = await acquireRuntimeLock(paths, "lifecycle");
       const replacement = replaceControlUnderLock(paths, true, { artifact }).finally(release);
       // Attach a rejection handler immediately while intentionally holding create.
       const observed = replacement.then((result) => ({ result }), (error: unknown) => ({ error }));
-      // Candidate and rollback preflights run before admission closes. Wait for
-      // their durable transaction boundary rather than spending the drain
-      // assertion's budget on starting those separate Node processes.
-      await vi.waitFor(async () => expect((await readPrivateRecord<{ state: string }>(path.join(paths.runtimeDir, "upgrade.json")))?.state).toBe("prepared"), { timeout: 20_000 });
-      await vi.waitFor(async () => expect((await daemonStatus(paths)).state).toBe("draining"), { timeout: 2_500 });
+      replacementOutcome = observed;
+      // Preflight runs before admission closes. Use the runtime event rather
+      // than polling a transient journal state against a separate wall clock.
+      // An early replacement failure must surface its cause, not a wait timeout.
+      await Promise.race([
+        draining,
+        observed.then((outcome) => { throw new Error(`Replacement ended before drain admission: ${JSON.stringify(outcome, (_key, value: unknown) => value instanceof Error ? value.message : value)}`); }),
+      ]);
+      expect((await readPrivateRecord<{ state: string }>(path.join(paths.runtimeDir, "upgrade.json")))?.state).toBe("prepared");
+      expect((await drainObserver.request({ type: "ping" })).lifecycle).toBe("draining");
       await expect(submitRuntimeTaskCreate(paths, "unadmitted-operation", request)).rejects.toThrow("not admitted");
       expect(await readTaskCreateOperation(paths, "unadmitted-operation")).toBeNull();
       if (behavior === "drain_timeout") {
@@ -133,6 +147,13 @@ await writeFile(path.join(root,'checkpoint.json'),JSON.stringify(operation));if(
     process.stdout.write(`Crash fixture ${checkpoint}: ${String(error)}\n`);
     throw error;
   } finally {
+    drainObserver?.close();
+    // Do not remove runtime files while a failed assertion's replacement is
+    // still in flight. Release the fixture checkpoint and finish that attempt.
+    if (replacementOutcome) {
+      await writeFile(path.join(root, "continue-create"), "fixture cleanup");
+      await replacementOutcome;
+    }
     if (fixtureController?.exitCode === null && fixtureController.signalCode === null) { fixtureController.kill("SIGKILL"); await new Promise<void>((resolve) => fixtureController!.once("exit", () => resolve())); }
     await Promise.race([pending, new Promise((resolve) => setTimeout(resolve, 500))]);
     await requestDaemonShutdown(paths).catch(() => undefined);
