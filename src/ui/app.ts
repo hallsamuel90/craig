@@ -7,7 +7,7 @@ import { readUiState, writeUiState, getDefaultUiState } from "../state/ui-state-
 import { configService } from "../domain/config/index.js";
 import { taskService } from "../domain/task/index.js";
 import { getCraigPaths } from "../state/craig-paths.js";
-import { refreshPendingFuryPlans, buildFuryPlansShellData } from "./shell/fury-plans.js";
+import { refreshPendingFuryPlans } from "./shell/fury-plans.js";
 import { loadWorkspaceShellModel } from "./shell/loader.js";
 import { resolvePtySessionSpec, getPtySize } from "./pty/session.js";
 import { isAgentTabId, positionFrameRows } from "./input/keyboard.js";
@@ -187,6 +187,8 @@ export async function startTerminalApp(options: TerminalAppOptions = {}): Promis
       onError: (jobId, error) => logBackgroundError(`heartbeat job "${jobId}"`, error, buildActionContext(ctx)),
     });
     ctx = {
+      furyYaml: new Map(),
+      furyApprovalBusy: new Set(),
       state: {
         mode: "overlay",
         variant: "boot",
@@ -403,21 +405,18 @@ export async function startTerminalApp(options: TerminalAppOptions = {}): Promis
       const snapshots = ctx.ptyRuntime.getActivitySnapshots?.() ?? [];
       const now = Date.now();
       const syncedShell = syncShell(ctx, renderState.shell);
-      const acknowledgedShell = ctx.furyPlans ? syncedShell : acknowledgeAgentActivity(syncedShell, ctx.model.tasks, snapshots, now);
+      const acknowledgedShell = acknowledgeAgentActivity(syncedShell, ctx.model.tasks, snapshots, now);
       if (acknowledgedShell !== syncedShell) {
         // Preserve shell identity: pending PTY warm-up uses it to detect navigation.
         renderState.shell.readAgentActivityAt = acknowledgedShell.readAgentActivityAt;
         persistShellState(ctx, renderState.shell);
       }
-      let mainShellData = buildShellData(
+      const mainShellData = buildShellData(
         acknowledgedShell,
         ctx.model,
         { snapshots, now, animationFrame: agentActivityAnimationFrame },
+        ctx.furyYaml,
       );
-      if (ctx.furyPlans) {
-        mainShellData = buildFuryPlansShellData(mainShellData, ctx.furyPlans, viewport,
-          true, renderState.shell.centerZoomed);
-      }
       renderedAgentActivityByTabId.clear();
       for (const task of ctx.model.tasks) {
         for (const tab of task.ptyTabs) {
@@ -479,7 +478,7 @@ export async function startTerminalApp(options: TerminalAppOptions = {}): Promis
       const renderState = ctx.state;
       ctx.ptyRuntime.setPullRequestPollView?.(getPullRequestPollView(renderState));
       ctx.ptyRuntime.setViewedTab?.(
-        renderState.mode === "main" && !ctx.furyPlans ? resolveTerminalViewTabId(ctx, renderState.shell) : null,
+        renderState.mode === "main" ? resolveTerminalViewTabId(ctx, renderState.shell) : null,
       );
       const viewport = getViewport(activeTerminal.width, activeTerminal.height);
       let frame: string;

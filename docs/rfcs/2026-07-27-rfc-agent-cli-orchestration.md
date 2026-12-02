@@ -86,6 +86,8 @@ This flow also applies when the current task already owns another Fury: each dis
 
 ### Human plan approval in the TUI
 
+The following describes shipped behavior, not accepted final interaction design. The owner rejected its interaction consistency in subsequent live review. The replacement design and source audit are tracked in [Fury review using Craig's inspection patterns](2026-11-30-rfc-fury-review-design-alignment.md). The replacement is implemented locally behind the existing preview toggle.
+
 When `agentOrchestration` is enabled, pending plans appear as a selectable sidebar row. In control mode, `f` opens a native Fury plans tab in the center pane, preserving the workspace sidebar and showing scope and execution order in the right inspector; inside an agent terminal, `Ctrl+]` first returns to control mode. Select a plan and press Enter to inspect its root task, resolved inputs, task/concurrency/time limits, runners, targets, dependencies, full worker prompts, output schemas, and human-review gates. Details scroll with arrows, mouse wheel, Page Up/Down, and Home/End. Plan prompts appear before audit identity fields. Tab returns focus to task navigation; Escape backs out through confirmation, plan details, and the plan list without changing the original task or PTY tab.
 
 Press `a` to request inline approval, then Enter to confirm the displayed exact plan fingerprint; Escape returns without approving. The human actor is recorded as `tui`. Approval compares the reviewed hash with the current immutable record, revalidates the record under the approval lock, and blocks plans superseded since the screen was opened. The screen polls for new plans while Craig is open. Approval does not start a run or dispatch Fury workers; the planning agent can subsequently invoke `fury run` through the existing CLI contract.
@@ -661,11 +663,17 @@ Records carry a schema version. Readers migrate supported older versions in memo
 - `3.1` Add durable, target-specific prompt dispatch and command inspection/wait/cancel: `implemented, review-hardened, runner-submission, supervisor-wake, and daemon-only launch hardened, and verified`
 - `4.1` Add capability-scoped parent/child delegation and tree cancellation: `implemented, project-scope, linked-repo, durable-startup, and daemon-only launch hardened, and verified`
 - `5.1` Add fury YAML parsing, validation, and dry-run planning: `implemented, review-hardened, and verified`
-- `5.2` Execute and recover an approved Fury DAG with structured completion and intentional human review gates: `implemented; uninterrupted existing-conversation Codex flow and live project-scope acceptance passed; concurrent feedback race fixed with recovery coverage; bounded review/replay burst and six-worker cancellation/review-restart exercise passed; live TUI insertion/reattachment passed; exact-plan TUI approval implemented and verified; native workspace review accepted for release with full CI verification; Cursor authentication and extended active-work soak remain open`
+- `5.2` Execute and recover an approved Fury DAG with structured completion and intentional human review gates: `implemented; uninterrupted existing-conversation Codex flow and live project-scope acceptance passed; concurrent feedback race fixed with recovery coverage; bounded review/replay burst and six-worker cancellation/review-restart exercise passed; live TUI insertion/reattachment passed; exact-plan TUI approval implemented and verified; native workspace review shipped with full CI verification, subsequently rejected for interaction consistency; shared-inspector redesign audited and prototyped with fixture frames, preview implementation completed locally; Cursor authentication and extended active-work soak remain open`
 - `5.3` Add guarded retry policies and conditional steps: `deferred`
 - `5.4` Add bounded `foreach` fan-out and dynamic delegation: `deferred`
 
 ### Verification summary
+
+- Shared Fury inspector implementation passed the targeted app-shell and real-terminal approval checks. It uses the saved definition, rejects stale approval under the store lock, and leaves the open document in place. No orchestration GA acceptance is implied.
+
+- `2026-12-02` Rendered shared-inspector fixture walkthrough at 120×36 and 160×40. The fixture passes the existing Fury definition validator, and rendered states cover Files through approval and return to agent. Stage navigation and approval are simulated. Runtime behavior and owner acceptance remain pending.
+
+- `2026-11-30` Design follow-up: audited current main and documented the replacement interaction/component map in `2026-11-30-rfc-fury-review-design-alignment.md`. Earlier release acceptance does not establish current owner acceptance: the owner rejected the shipped/prototyped approaches and requested easier approval, diagram/YAML inspection, and existing-design-system consistency. The new RFC is design-only; no runtime or test changes and no phase acceptance are claimed.
 
 - `2026-11-09` Release readiness: the owner requested release of the native plan-review revision after the demo. GitHub CI on the implementation passed all 835 tests across 70 files and the release gates; security analysis passed. Fresh local Fury app-shell and real-terminal checks passed (seven tests), as did typecheck, lint, build, npm bundle build, package audit, and package smoke. Local daemon event tests still reproduce the two notification timeouts and event-watch cleanup failure. Independent `fs.watch` probes in both macOS temp roots produced zero callbacks after file writes, supporting a host notification limitation rather than a Fury UI regression. Do not describe the local full suite as clean; use the full CI result for release verification and repeat the installed conversational approval smoke after release.
 
@@ -763,6 +771,8 @@ Both isolated daemons were stopped after testing, and the fixture retained its p
 - **Automated verification:** 772 tests across 68 files, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm build:npm`, `pnpm package:audit`, `pnpm package:smoke`, and the site build passed. The feedback behavior change remains a preview-only `craig-cli` patch. The preview is not graduated.
 
 ### Next resume point
+
+The owner reviewed the fixture prototype and chose to proceed. Try the implemented shared Fury inspector in Craig before starting plan feedback or revision comparison. Earlier native-review release acceptance below is historical; the interaction design was subsequently rejected. This does not close the remaining orchestration acceptance checks.
 
 Keep Phase `5.2` open. The merged-build existing-conversation Codex flow and live project-scope flow now have successful evidence. The feedback concurrency fix was merged in PR #287 with a patch Changeset. The local frozen-build real request-changes/resubmit/approve cycle also passed; repeat a smoke cycle on the released artifact.
 

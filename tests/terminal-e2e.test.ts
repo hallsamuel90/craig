@@ -73,12 +73,12 @@ steps:
     try {
       await output.waitFor("> Resume workspace", 15_000); child.write("\r");
       await output.waitFor("Fury plan to approve"); child.write("f");
-      await output.waitFor("FURY PLANS"); child.write("\r");
-      await output.waitFor("Review each worker"); child.write("a");
-      await output.waitFor("Approve terminal-approval?");
+      await output.waitFor("DIAGRAM");
+      child.write("\x1b[B".repeat(4));
+      await output.waitFor("Enter approve plan");
       await expect(readFuryApproval(paths, plan.id)).rejects.toMatchObject({ code: "FURY_APPROVAL_REQUIRED" });
       child.write("\r");
-      await output.waitFor("Plan approved. No workers started");
+      await output.waitFor("waiting to start");
       expect(await readFuryApproval(paths, plan.id)).toMatchObject({ planHash: plan.planHash, approvedBy: { source: "tui" } });
       expect(await listFuryRuns(paths)).toHaveLength(0);
     } finally { child.kill(); await cleanupTerminalWorkspace(workspaceRoot); }

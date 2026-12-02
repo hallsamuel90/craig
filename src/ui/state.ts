@@ -13,14 +13,14 @@ export const CENTER_TAB_IDS = [...LEGACY_PTY_SURFACE_IDS, ...FIXED_CENTER_TAB_ID
 export const ACTION_IDS = ["commit", "push", "refresh-checks", "close-task"] as const;
 export const REVIEW_ACTION_IDS = ["refresh-checks", "close-task"] as const;
 export const INSPECTOR_SECTION_IDS = ["task", "checks", "pr", "setup-run", "actions", "next-action"] as const;
-export const INSPECTION_MODE_IDS = ["files", "review"] as const;
+export const INSPECTION_MODE_IDS = ["files", "review", "fury"] as const;
 
 export type InputMode = "control" | "terminal";
 export type FocusRegion = (typeof FOCUS_REGIONS)[number];
 export type CenterTabId = string;
 export type FixedCenterTabId = (typeof FIXED_CENTER_TAB_IDS)[number];
 export type InspectionMode = (typeof INSPECTION_MODE_IDS)[number];
-export type OpenInspectionKind = "file" | "diff";
+export type OpenInspectionKind = "file" | "diff" | "fury";
 export type ActionId = (typeof ACTION_IDS)[number];
 export type InspectorSectionId = (typeof INSPECTOR_SECTION_IDS)[number];
 export type { TerminalStatus } from "../shell/runtime/terminal/types.js";
@@ -59,6 +59,7 @@ export interface ControlShellState {
   activeTab: CenterTabId;
   preferredPtyTabKind: TaskPtyTabKind;
   inspectorSection: InspectorSectionId;
+  furyInspection?: { taskId: string; planId: string; row: string; document: string; offset: number } | undefined;
   inspectionMode: InspectionMode;
   openInspectionKind: OpenInspectionKind | null;
   selectedFileTreePath: string | null;
@@ -87,6 +88,10 @@ export interface ControlShellState {
 
 export interface ReduceMainKeyOptions {
   leftItemIds: LeftNavItemId[];
+  furyPlanIds?: string[];
+  firstPendingFury?: { taskId: string; planId: string };
+  furyRowIds?: string[];
+  furyLineCount?: number;
   centerTabIds?: CenterTabId[];
   ptyTabIds?: string[];
   filePathIds?: string[];
@@ -122,10 +127,12 @@ export interface MainKeyResult {
   removeWorkspace: boolean;
   refreshInspection: boolean;
   openPrUrl: boolean;
+  furyIntent?: { kind: "approve" | "yaml"; planId: string };
 }
 
 export interface RestoreShellModel {
   furyPendingPlans?: readonly unknown[];
+  furyPlansEnabled?: boolean;
   workspaces?: WorkspaceRecord[];
   repos: RepoRecord[];
   tasks: TaskRecord[];
@@ -205,11 +212,11 @@ export function toPersistedUiState(runtime: CraigUiRuntime | null, state: Contro
     selectedPtyTabId: state.selectedPtyTabId,
     inputMode: state.inputMode,
     focusedRegion: state.focusedRegion,
-    activeTab: state.activeTab,
+    activeTab: state.openInspectionKind === "fury" && state.activeTab === INSPECTION_TAB_ID ? state.selectedPtyTabId ?? "agent" : state.activeTab,
     preferredPtyTabKind: state.preferredPtyTabKind,
     inspectorSection: state.inspectorSection,
-    inspectionMode: state.inspectionMode,
-    openInspectionKind: state.openInspectionKind,
+    inspectionMode: state.inspectionMode === "fury" ? "files" : state.inspectionMode,
+    openInspectionKind: state.openInspectionKind === "fury" ? null : state.openInspectionKind,
     selectedFileTreePath: state.selectedFileTreePath,
     selectedFilePath: state.selectedFilePath,
     selectedDiffPath: state.selectedDiffPath,
@@ -270,14 +277,21 @@ export function restoreShellState(
     repoTasks[0] ??
     null;
 
+  const retainFury = state.furyInspection?.taskId === selectedTask?.id && model.furyPlansEnabled;
+  const openInspectionKind = state.openInspectionKind === "fury" && !retainFury ? null : state.openInspectionKind;
+  const activeTab = state.openInspectionKind === "fury" && !retainFury && state.activeTab === INSPECTION_TAB_ID
+    ? selectedTask?.selectedPtyTabId ?? "agent" : state.activeTab;
   return {
     ...state,
+    furyInspection: retainFury ? state.furyInspection : undefined,
+    inspectionMode: state.inspectionMode === "fury" && !retainFury ? "files" : state.inspectionMode,
+    openInspectionKind,
     inputMode: options.resetInputMode ? "control" : state.inputMode,
     selectedLeftItemId,
     selectedWorkspaceId: selectedWorkspace?.id ?? null,
     selectedRepoId: repoId,
     selectedTaskId: selectedTask?.id ?? null,
-    ...resolveTaskTabs(selectedTask, state.activeTab, state.selectedPtyTabId),
+    ...resolveTaskTabs(selectedTask, activeTab, state.selectedPtyTabId),
     selectedFilePath: resolveSelectedFilePath(state, model, selectedTask?.id ?? null),
     ...resolveFileTreeState(state, model, selectedTask?.id ?? null),
     selectedDiffPath: resolveSelectedDiffPath(state, model, selectedTask?.id ?? null),
