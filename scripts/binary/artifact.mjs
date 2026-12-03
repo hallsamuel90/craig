@@ -1,12 +1,12 @@
 import { gzipSync, gunzipSync } from "node:zlib";
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import resources from "./resources.cjs";
+import { hostTarget, targetConfig } from "./targets.mjs";
 
 export const { digest, safePath, manifestOf, payloadIdentity, validatePayload } = resources;
-const upstreamRuntimePathInventory = JSON.parse(readFileSync(new URL("./toolchain.json", import.meta.url))).upstreamRuntimePathInventorySha256;
 const currentBuildRoot = Buffer.from(realpathSync(path.resolve(import.meta.dirname, "../..")));
-export function auditResource(name, bytes) {
+export function auditResource(name, bytes, target = hostTarget) {
   safePath(name);
   if (/(^|\/)(?:AGENTS\.md|\.craig|\.git|\.github|\.codex|tests?|docs?|bench|typings)(\/|$)|\.(?:map|ts|log|env)$|(?:^|\/)(?:pnpm-lock|package-lock|tsconfig)/i.test(name)) {
     throw new Error(`Denied artifact path: ${name}`);
@@ -17,6 +17,7 @@ export function auditResource(name, bytes) {
   // The verified upstream Node runtime itself contains public release-builder
   // diagnostic paths. Permit only the exact pinned inventory, only in the binary;
   // never exempt Craig's JS, native addon, manifest or additional build paths.
+  const upstreamRuntimePathInventory = name === "craig" && privatePaths.length > 0 ? targetConfig(target).upstreamRuntimePathInventorySha256 : undefined;
   if ((name !== "craig" && /sourceMappingURL/.test(content))
       || (privatePaths.length > 0 && (name !== "craig" || digest(JSON.stringify([...new Set(privatePaths)].sort())) !== upstreamRuntimePathInventory))) {
     throw new Error(`Denied source map or private path in ${name}`);
@@ -83,11 +84,11 @@ export function readArchive(bytes) {
   if (!ended) throw new Error("Missing distribution archive terminator");
   return files;
 }
-export function auditDistribution(bytes) {
+export function auditDistribution(bytes, target = hostTarget) {
   const files = readArchive(bytes);
   const allowed = ["craig", "LICENSE", "THIRD_PARTY_NOTICES", "build.json", "payload-manifest.json"];
   if (files.length !== allowed.length || files.some((file) => !allowed.includes(file.path))) throw new Error("Unexpected distribution contents");
   if (files.some((file) => file.mode !== (file.path === "craig" ? 0o755 : 0o600))) throw new Error("Unexpected distribution file mode");
-  for (const file of files) auditResource(file.path, file.bytes);
+  for (const file of files) auditResource(file.path, file.bytes, target);
   return files;
 }

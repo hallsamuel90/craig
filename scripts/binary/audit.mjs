@@ -5,23 +5,43 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { verifyGhostty } from "../prepare-ghostty.mjs";
+import { hostTarget, targetConfig } from "./targets.mjs";
+import { inspectElf, versionOrder } from "./linux-elf.mjs";
 import { auditDistribution, auditPayload, digest, payloadIdentity, manifestOf } from "./artifact.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const version = JSON.parse(readFileSync(path.join(root, "packages/cli/package.json"))).version;
-const config = JSON.parse(readFileSync(new URL("./toolchain.json", import.meta.url)));
-const archive = path.resolve(process.argv[2] ?? path.join(root, `dist/binary/craig-${version}-darwin-arm64.tar.gz`));
+const config = targetConfig();
+const linux = hostTarget === "linux-x64";
+const args = process.argv.slice(2);
+const receiptIndex = args.indexOf("--receipt");
+const receipt = receiptIndex === -1 ? undefined : args.splice(receiptIndex, 2)[1];
+if ((receiptIndex !== -1 && !receipt) || args.length > 1) throw new Error("Usage: audit.mjs [archive] [--receipt file]");
+const archive = path.resolve(args[0] ?? path.join(root, `dist/binary/craig-${version}-${hostTarget}.tar.gz`));
 const bytes = readFileSync(archive);
-const files = new Map(auditDistribution(bytes).map((file) => [file.path, file.bytes]));
-const expected = `${digest(bytes)}  ${path.basename(archive)}\n`;
-assert.equal(readFileSync(path.join(path.dirname(archive), "SHA256SUMS"), "utf8"), expected, "Archive checksum mismatch");
+const files = new Map(auditDistribution(bytes, hostTarget).map((file) => [file.path, file.bytes]));
+const name = `craig-${version}-${hostTarget}.tar.gz`;
+assert.equal(path.basename(archive), name);
+const sha256 = digest(bytes);
+const sums = readFileSync(path.join(path.dirname(archive), "SHA256SUMS"), "utf8");
+const expected = `${sha256}  ${name}`;
+const lines = sums.trimEnd().split("\n");
+const inventory = lines.map((line) => line.match(/^([a-f0-9]{64}) {2}(craig-\d+\.\d+\.\d+-(?:linux-x64|darwin-arm64)\.tar\.gz)$/));
+assert.ok(sums === lines.join("\n") + "\n" && lines.includes(expected)
+  && inventory.every((match) => match?.[2].startsWith(`craig-${version}-`)) && lines.length <= 2
+  && new Set(inventory.map((match) => match[2])).size === lines.length, "Archive checksum mismatch");
 const metadata = JSON.parse(files.get("build.json"));
 assert.equal(metadata.version, version);
 assert.equal(metadata.nodeArchiveSha256, config.nodeArchiveSha256);
 assert.equal(metadata.node, config.node);
 assert.equal(metadata.nodeAbi, config.nodeAbi);
 assert.equal(metadata.target, config.target);
-assert.ok(["ad-hoc-development-only", "developer-id"].includes(metadata.signing), "Unknown signature qualification");
+for (const field of ["buildNode", "nodeGyp", "nan", "pnpm", "esbuild", "upstreamRuntimePathInventorySha256",
+  ...(linux ? ["compiler", "binutils", "buildLibc", "ptyInputsSha256", "nanInputsSha256"] : ["sdk", "clang"])]) assert.equal(metadata[field], config[field]);
+if (linux) {
+  assert.equal(metadata.signing, "unsigned-linux");
+  assert.equal(metadata.notarized, null);
+} else assert.ok(["ad-hoc-development-only", "developer-id"].includes(metadata.signing), "Unknown signature qualification");
 const manifest = JSON.parse(files.get("payload-manifest.json"));
 assert.equal(payloadIdentity(manifest.files), manifest.identity);
 assert.equal(manifest.identity, metadata.payloadIdentity);
@@ -30,15 +50,19 @@ const expectedPaths = ["cli.js", "package.json", "launch.cjs", "THIRD_PARTY_NOTI
   ...allowlist.flatMap((pkg) => pkg.files.map((file) => `${pkg.path}/${file}`)),
 ].sort();
 assert.deepEqual(manifest.files.map((file) => file.path).sort(), expectedPaths, "Unexpected embedded payload inventory");
+function verifySignature(file) {
+  execFileSync("/usr/bin/codesign", ["--verify", "--strict", file]);
+  if (metadata.signing === "developer-id") execFileSync("/usr/bin/codesign", ["--verify", "--strict", "-R", "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists", file]);
+}
 const temporary = mkdtempSync(path.join(tmpdir(), "craig-binary-audit-"));
 try {
   const binary = path.join(temporary, "craig");
   writeFileSync(binary, files.get("craig"), { mode: 0o700 });
   chmodSync(binary, 0o700);
-  execFileSync("/usr/bin/codesign", ["--verify", "--strict", binary]);
-  if (metadata.signing === "developer-id") execFileSync("/usr/bin/codesign", ["--verify", "--strict", "-R", "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists", binary]);
+  const runtime = linux ? inspectElf(binary, "runtime", config.maxGlibc) : undefined;
+  if (!linux) verifySignature(binary);
   const embedded = JSON.parse(execFileSync(binary, ["--binary-info"], { encoding: "utf8", timeout: 15000 }));
-  assert.deepEqual(embedded.runtime, { node: config.node, abi: config.nodeAbi, platform: "darwin", arch: "arm64", standalone: true });
+  assert.deepEqual(embedded.runtime, { node: config.node, abi: config.nodeAbi, platform: process.platform, arch: process.arch, standalone: true });
   assert.equal(embedded.payloadIdentity, manifest.identity);
   assert.deepEqual(embedded.resources, manifest.files);
   for (const [key, value] of Object.entries(metadata)) assert.deepEqual(embedded[key], value);
@@ -60,10 +84,18 @@ try {
   }
   const addon = path.join(temporary, "pty.node");
   writeFileSync(addon, resources.get("node_modules/node-pty/build/Release/pty.node"), { mode: 0o600 });
-  execFileSync("/usr/bin/codesign", ["--verify", "--strict", addon]);
-  if (metadata.signing === "developer-id") execFileSync("/usr/bin/codesign", ["--verify", "--strict", "-R", "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists", addon]);
-  const linkage = execFileSync("/usr/bin/otool", ["-L", addon], { encoding: "utf8" }).trim().split("\n").slice(1).map((line) => line.trim().split(" ")[0]);
-  assert.ok(linkage.length > 0 && linkage.every((lib) => lib.startsWith("/usr/lib/") || lib.startsWith("/System/Library/")));
-  assert.deepEqual(linkage, metadata.linkage);
+  if (linux) {
+    const nativeAddon = inspectElf(addon, "addon", config.maxGlibc);
+    assert.deepEqual({ runtime, nativeAddon, glibcFloor: [runtime.glibcFloor, nativeAddon.glibcFloor].sort(versionOrder).at(-1) }, metadata.linkage);
+    const env = { ...process.env, HOME: temporary, XDG_CACHE_HOME: path.join(temporary, "cache"), PATH: "/usr/bin:/bin" };
+    assert.equal(execFileSync(binary, ["__craig-binary-native-check"], { env, encoding: "utf8", timeout: 15000 }).trim(), config.nodeAbi);
+  } else {
+    verifySignature(addon);
+    const linkage = execFileSync("/usr/bin/otool", ["-L", addon], { encoding: "utf8" }).trim().split("\n").slice(1).map((line) => line.trim().split(" ")[0]);
+    assert.ok(linkage.length > 0 && linkage.every((lib) => lib.startsWith("/usr/lib/") || lib.startsWith("/System/Library/")));
+    assert.deepEqual(linkage, metadata.linkage);
+  }
+
 } finally { rmSync(temporary, { recursive: true, force: true }); }
+if (receipt) writeFileSync(receipt, JSON.stringify({ format: 1, name, sha256, metadata }, null, 2) + "\n");
 console.log(`Standalone artifact audit passed: ${path.basename(archive)}`);

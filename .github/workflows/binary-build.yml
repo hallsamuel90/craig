@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional exact stable craig-cli@version candidate tag (no publication)'
+        description: 'Optional new stable craig-cli@version tag to assemble a combined offline candidate'
         type: string
         default: ''
       policy:
@@ -77,18 +77,81 @@ jobs:
       - run: pnpm package:smoke
       - run: pnpm binary:test
       - run: pnpm build:binary
-      - run: pnpm binary:audit
+      - run: pnpm binary:audit --receipt dist/binary/audit-darwin-arm64.json
       - run: pnpm binary:smoke
       - name: Ghostty preview against the relocated native executable
         run: pnpm verify:artifact --executable .craig/binary-build/craig --profile soak --startup-first ghostty --report dist/binary/terminal-soak.json
-      - name: Prepare offline candidate (never uploads release assets)
-        env:
-          POLICY: ${{ inputs.policy || 'notarized' }}
-        run: pnpm binary:release:prepare --policy "$POLICY"
       - uses: actions/upload-artifact@v4
         with:
           name: craig-darwin-arm64-development
           path: dist/binary/
           if-no-files-found: error
           retention-days: 14
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.12.0
+      - name: Verify candidate source binding
+        if: inputs.release_tag != ''
+        env:
+          BINARY_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: GITHUB_SHA="$(git rev-parse HEAD)" node scripts/binary/release-source.mjs --verify
+      - name: Build, audit and smoke on pinned native Debian 12 x64
+        env:
+          FULL_GATES: ${{ inputs.release_tag != '' }}
+        run: |
+          image="$(node -p "require('./scripts/binary/toolchain-linux-x64.json').image")"
+          docker run --rm --init --platform linux/amd64 \
+            --user "$(id -u):$(id -g)" --env HOME=/tmp/craig-build-home --env CI=true --env FULL_GATES \
+            --mount "type=bind,source=$PWD,target=/opt/craig-standalone-checkout" --workdir /opt/craig-standalone-checkout \
+            "$image" bash -euo pipefail scripts/binary/ci-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: craig-linux-x64-development
+          path: dist/binary/
+          if-no-files-found: error
+          retention-days: 14
+
+  combined-candidate:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    needs: [macos-arm64, linux-x64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      BINARY_RELEASE_TAG: ${{ inputs.release_tag }}
+      POLICY: ${{ inputs.policy }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.12.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: craig-darwin-arm64-development
+          path: dist/native-mac
+      - uses: actions/download-artifact@v4
+        with:
+          name: craig-linux-x64-development
+          path: dist/native-linux
+      - name: Assemble and check remote release and current tap without writing
+        run: node scripts/binary/release-plan.mjs --combined "$POLICY" "$BINARY_RELEASE_TAG" dist/native-mac dist/native-linux dist/combined
+      - uses: actions/upload-artifact@v4
+        with:
+          name: craig-combined-review-candidate
+          path: dist/combined/
+          if-no-files-found: error
+          retention-days: 90
 # No release uploads, tap writes, signing credentials or publication triggers.

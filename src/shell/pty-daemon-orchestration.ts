@@ -101,12 +101,27 @@ function request(socket: Socket, input:
     }, 1_000);
     const onData = (chunk: Buffer | string) => {
       buffer += String(chunk);
-      const newline = buffer.indexOf("\n");
-      if (newline === -1) return;
-      cleanup();
-      const response = JSON.parse(buffer.slice(0, newline)) as Response;
-      if (!response.ok) reject(new Error(response.error ?? "Craig PTY daemon request failed."));
-      else resolve(response);
+      let newline = buffer.indexOf("\n");
+      while (newline !== -1) {
+        const line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        let response: Response;
+        try { response = JSON.parse(line) as Response; }
+        catch {
+          cleanup();
+          reject(new Error("Invalid Craig PTY daemon response."));
+          return;
+        }
+        // Launching subscribes this socket to asynchronous terminal updates.
+        // Only the matching acknowledgement can decide this request's outcome.
+        if (response?.id === id) {
+          cleanup();
+          if (!response.ok) reject(new Error(response.error ?? "Craig PTY daemon request failed."));
+          else resolve(response);
+          return;
+        }
+        newline = buffer.indexOf("\n");
+      }
     };
     const cleanup = () => {
       clearTimeout(timeout);

@@ -132,10 +132,10 @@ test("actual release workflow gates policy/main/success and confines binary writ
   const publish = workflow.jobs["binary-publish"];
   assert.equal(build.needs,"release");
   assert.deepEqual(publish.needs,["release","binary-build"]);
-  const enabled = {"github.repository":"hallsamuel90/craig","github.event_name":"push","github.ref":"refs/heads/main","vars.CRAIG_BINARY_RELEASE_POLICY":"unnotarized-preview","needs.release.result":"success","needs.binary-build.result":"success","needs.release.outputs.binary_eligible":"true"};
+  const enabled = {"github.repository":"hallsamuel90/craig","github.event_name":"push","github.ref":"refs/heads/main","vars.CRAIG_BINARY_RELEASE_POLICY":"unnotarized-preview","needs.release.result":"success","needs.binary-build.result":"success","needs.release.outputs.binary_eligible":"true","needs.release.outputs.binary_distribution":"macos-only"};
   for (const job of [build,publish]) {
     assert.equal(gate(job.if,enabled),true);
-    for (const change of [{"vars.CRAIG_BINARY_RELEASE_POLICY":undefined},{"vars.CRAIG_BINARY_RELEASE_POLICY":""},{"vars.CRAIG_BINARY_RELEASE_POLICY":"typo"},{"github.repository":"attacker/craig"},{"github.event_name":"pull_request"},{"github.event_name":"pull_request_target"},{"github.event_name":"workflow_dispatch"},{"github.ref":"refs/heads/feature"},{"needs.release.result":"failure"},{"needs.release.outputs.binary_eligible":"false"}]) assert.equal(gate(job.if,{...enabled,...change}),false);
+    for (const change of [{"vars.CRAIG_BINARY_RELEASE_POLICY":undefined},{"vars.CRAIG_BINARY_RELEASE_POLICY":""},{"vars.CRAIG_BINARY_RELEASE_POLICY":"typo"},{"github.repository":"attacker/craig"},{"github.event_name":"pull_request"},{"github.event_name":"pull_request_target"},{"github.event_name":"workflow_dispatch"},{"github.ref":"refs/heads/feature"},{"needs.release.result":"failure"},{"needs.release.outputs.binary_eligible":"false"},{"needs.release.outputs.binary_distribution":"combined-offline-review"},{"needs.release.outputs.binary_distribution":undefined}]) assert.equal(gate(job.if,{...enabled,...change}),false);
   }
   assert.equal(gate(publish.if,{...enabled,"needs.binary-build.result":"failure"}),false);
   assert.deepEqual(build.permissions,{contents:"read"});
@@ -181,4 +181,21 @@ test("actual binary CD pipeline runs every required gate before sealing immutabl
   assert.equal(build.outputs.attempt,"${{ steps.seal.outputs.attempt }}");
   assert.equal(stepWith(build,"actions/setup-node").with["node-version"],"24.12.0");
   assert.equal(build.env.DEVELOPER_DIR,"/Applications/Xcode_26.2.app/Contents/Developer");
+});
+
+test("combined workflow requires both read-only native artifacts and cannot attach assets", () => {
+  const jobs = candidateWorkflow.jobs;
+  const assembly = jobs["combined-candidate"];
+  assert.deepEqual(assembly.needs, ["macos-arm64", "linux-x64"]);
+  assert.match(assembly.if, /workflow_dispatch/);
+  assert.match(assembly.if, /inputs\.release_tag != ''/);
+  assert.ok(Object.values(jobs).every((job) => !job.permissions));
+  for (const target of assembly.needs) {
+    const artifact = stepWith(jobs[target], "actions/upload-artifact");
+    assert.ok(assembly.steps.some((step) => step.uses?.startsWith("actions/download-artifact@") && step.with.name === artifact.with.name));
+  }
+  const text = JSON.stringify(candidateWorkflow);
+  assert.ok(!/attach-release|release upload|gh pr|git push/.test(text));
+  const linux = readFileSync(new URL("./ci-linux.sh", import.meta.url), "utf8");
+  assert.match(linux, /pnpm build:binary[\s\S]+pnpm build:binary[\s\S]+pnpm binary:audit[\s\S]+pnpm binary:smoke/);
 });

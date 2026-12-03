@@ -1,14 +1,14 @@
 # macOS ARM64 unnotarized preview delivery
 
-> November 25 update: [policy-gated binary CD](binary-cd-integration.md)
-> supersedes the earlier manual-only publication boundary. Future exact-source
-> main-push releases attach automatically after one explicit repository policy
-> activation. This implementation does not activate that policy or publish assets.
+> For new previews, use the [combined release preparation guide](linux-x64-preview.md).
+> The earlier [macOS-only CD lane](binary-cd-integration.md) is held for combined
+> release source. The 0.23.0 macOS release and public tap recipe remain unchanged.
 
 This is an opt-in preview, with **ad-hoc signatures, no Developer ID publisher
 identity and no Apple notarization**. Paid signing is deferred. Gatekeeper may
 block a quarantined download. Do not describe this policy as Apple approval.
-Only this Mac has actual downloaded 0.22.0 execution evidence. macOS Sonoma (14)
+One development Mac ran the 0.22.0 CI candidate and the public 0.23.0
+archive and Homebrew installation with a real authenticated agent. macOS Sonoma (14)
 is the conservative formula floor, not a claim of execution on every 14+ release.
 Clean-machine, other macOS versions and offline Gatekeeper behavior are untested.
 No second Mac or new credentials are required to complete preparation.
@@ -44,7 +44,8 @@ exact stable `craig-cli@<version>` tag. Do not attach a new-source build to an o
 tag. Do not edit versions manually. Use the read-only binary workflow's manual
 `release_tag` and `unnotarized-preview` inputs. Its gates build the exact tag and
 produce Actions artifacts only. The existing npm publisher remains independent.
-For local reproduction use the pinned build environment from the build guide:
+For historical single-target local reproduction through 0.23.0, use the pinned
+build environment from the build guide:
 
 ```sh
 pnpm build:binary
@@ -65,8 +66,8 @@ One-time CI policy activation review and any manual publication review must
 cover exact tag/resolved commit/version, both asset
 names and hashes, actual archive audit, green required source/npm/binary gates,
 documented execution/installation evidence and its limits, and the generated
-`Formula/craig-cli.rb` diff proposed for **hallsamuel90/homebrew-tap**. The tap name is a
-proposal: read-only lookup did not resolve it, which is not proof of absence.
+`Formula/craig-cli.rb` diff proposed for the public **hallsamuel90/homebrew-tap**.
+The formula package is `craig-cli`, but it still installs the executable as `craig`.
 The formula must refer to the immutable versioned GitHub URL and actual SHA-256.
 A fixture formula or Ruby syntax check is not a remote installation test.
 
@@ -167,3 +168,6 @@ payload identity/generation cache and PID leases preserve old resources; pruning
 is explicit via `craig --binary-cache-prune` and retains uncertain/live entries.
 The fixture upgrade smoke proves replacement/cache mechanics, not upgrades between
 public releases. Git, gh and agent CLIs remain external dependencies.
+
+The tap records the rename from `craig` to `craig-cli`. Existing installations
+can migrate with `brew update` and `brew migrate hallsamuel90/tap/craig`.

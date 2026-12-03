@@ -1,5 +1,9 @@
 # Policy-gated macOS ARM64 binary CD
 
+> The [combined candidate rollout](linux-x64-preview.md) holds the macOS-only
+> automatic lane on newer source. This document describes the historical lane.
+> The repository variable alone cannot activate publication in combined mode.
+
 ## Activation and boundaries
 
 PR [#323](https://github.com/hallsamuel90/craig/pull/323), stacked on

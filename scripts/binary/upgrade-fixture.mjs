@@ -2,7 +2,7 @@
 // No archive/release is produced and no package/source version is edited.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { build } from "esbuild";
@@ -37,5 +37,7 @@ writeFileSync(path.join(directory, "sea.json"), JSON.stringify({ main: "bootstra
   assets: { payload: "payload.gz", build: "build.json" },
 }));
 execFileSync(path.join(root, ".craig/binary-build/toolchain/bin/node"), ["--build-sea", "sea.json"], { cwd: directory, stdio: "pipe" });
-execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", path.join(directory, "craig")], { stdio: "pipe" });
+const executable = path.join(directory, "craig");
+chmodSync(executable, 0o755);
+if (process.platform === "darwin") execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", executable], { stdio: "pipe" });
 console.log(path.join(directory, "craig"));

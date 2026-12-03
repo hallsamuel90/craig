@@ -39,6 +39,37 @@ function ownedDirectory(directory, privateMode = true) {
   if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid()
       || (privateMode && (stat.mode & 0o077) !== 0)) throw new Error(`Unsafe Craig cache directory: ${directory}`);
 }
+function cacheBase(platform, home, xdg, uid = process.getuid()) {
+  if (platform === "darwin") return path.join(home, "Library/Caches/craig/runtime-v1");
+  if (platform !== "linux") throw new Error("Unsupported standalone cache platform");
+  // The XDG specification ignores relative values. An unsafe absolute value is
+  // rejected, rather than silently using another cache or following a link.
+  const anchor = xdg && path.isAbsolute(xdg) ? xdg : path.join(home, ".cache");
+  if (!path.isAbsolute(anchor) || path.resolve(anchor) === "/" || anchor.includes("\0")
+      || anchor.split("/").some((part) => part === "." || part === "..")) throw new Error("Unsafe Linux cache home");
+  const normalized = path.resolve(anchor);
+  let current = "/";
+  // A sticky, root-owned ancestor (e.g. /tmp) can be traversed, but never
+  // used as the cache home. Entries at every level must be owned by us or root.
+  for (const part of [...normalized.split("/").filter(Boolean), "craig", "runtime-v1"]) {
+    current = path.join(current, part);
+    let stat;
+    try { stat = fs.lstatSync(current); }
+    catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      try { fs.mkdirSync(current, { mode: 0o700 }); }
+      catch (race) { if (race.code !== "EEXIST") throw race; }
+      stat = fs.lstatSync(current);
+    }
+    const managed = current === normalized || current.startsWith(normalized + "/");
+    const writable = (stat.mode & 0o022) !== 0;
+    const rootSticky = stat.uid === 0 && (stat.mode & 0o1000) !== 0;
+    if (!stat.isDirectory() || stat.isSymbolicLink()
+        || (managed ? stat.uid !== uid || writable : (stat.uid !== 0 && stat.uid !== uid) || (writable && !rootSticky))
+        || (managed && current !== normalized && (stat.mode & 0o077) !== 0)) throw new Error(`Unsafe Linux cache directory: ${current}`);
+  }
+  return current;
+}
 function ensureBase(base) {
   // Verify every existing component before creating anything beneath it. An
   // unexpected symlink is rejected rather than followed into an arbitrary tree.
@@ -238,4 +269,4 @@ function pruneCacheLocked(base, keepIdentity) {
   }
   return result;
 }
-module.exports = { digest, safePath, manifestOf, payloadIdentity, validatePayload, verifyGeneration, prepareCache, pruneCache };
+module.exports = { digest, safePath, manifestOf, payloadIdentity, validatePayload, verifyGeneration, prepareCache, pruneCache, cacheBase };

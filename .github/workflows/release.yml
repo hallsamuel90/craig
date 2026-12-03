@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       binary_eligible: ${{ steps.binary-target.outputs.binary_eligible }}
+      binary_distribution: ${{ steps.binary-target.outputs.binary_distribution }}
       binary_tag: ${{ steps.binary-target.outputs.binary_tag }}
       binary_commit: ${{ steps.binary-target.outputs.binary_commit }}
 
@@ -186,6 +187,7 @@ jobs:
     if: >-
       github.repository == 'hallsamuel90/craig' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.release.outputs.binary_distribution == 'macos-only' &&
       vars.CRAIG_BINARY_RELEASE_POLICY == 'unnotarized-preview' &&
       needs.release.result == 'success' && needs.release.outputs.binary_eligible == 'true'
     permissions:
@@ -246,6 +248,7 @@ jobs:
     if: >-
       github.repository == 'hallsamuel90/craig' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.release.outputs.binary_distribution == 'macos-only' &&
       vars.CRAIG_BINARY_RELEASE_POLICY == 'unnotarized-preview' &&
       needs.release.result == 'success' && needs.binary-build.result == 'success' &&
       needs.release.outputs.binary_eligible == 'true'

@@ -201,3 +201,29 @@ test("the distribution writer emits deterministic archives with an enforced inve
   assert.equal(auditDistribution(first).length, 5);
   assert.throws(() => auditDistribution(gzipSync(Buffer.concat([gunzipSync(first), Buffer.from("hidden secret")]))), /trailing/);
 });
+
+test("Linux XDG roots must be absolute, safely owned and free of symlinks", (t) => {
+  const work = mkdtempSync(path.join(realpathSync("/tmp"), "craig-xdg-test-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const home = path.join(work, "home");
+  assert.equal(resources.cacheBase("linux", home, "relative-cache"), path.join(home, ".cache/craig/runtime-v1"));
+  assert.equal(resources.cacheBase("linux", home), path.join(home, ".cache/craig/runtime-v1"));
+  assert.equal(resources.cacheBase("darwin", home, "/ignored"), path.join(home, "Library/Caches/craig/runtime-v1"));
+  const xdg = path.join(work, "cache");
+  const base = resources.cacheBase("linux", home, xdg);
+  assert.equal(base, path.join(xdg, "craig/runtime-v1"));
+  assert.equal(fs.statSync(base).mode & 0o777, 0o700);
+  const xdgLink = path.join(work, "linked");
+  symlinkSync(xdg, xdgLink);
+  assert.throws(() => resources.cacheBase("linux", home, xdgLink), /Unsafe Linux cache directory/);
+  assert.throws(() => resources.cacheBase("linux", home, path.join(xdgLink, "other")), /Unsafe Linux cache directory/);
+  assert.equal(existsSync(path.join(xdg, "other")), false);
+  assert.throws(() => resources.cacheBase("linux", home, "/"), /Unsafe Linux cache home/);
+  assert.throws(() => resources.cacheBase("linux", home, `${xdg}/../cache`), /Unsafe Linux cache home/);
+  fs.chmodSync(xdg, 0o770);
+  assert.throws(() => resources.cacheBase("linux", home, xdg), /Unsafe Linux cache directory/);
+  fs.chmodSync(xdg, 0o750);
+  fs.chmodSync(path.dirname(base), 0o750);
+  assert.throws(() => resources.cacheBase("linux", home, xdg), /Unsafe Linux cache directory/);
+  assert.throws(() => resources.cacheBase("linux", home, xdg, process.getuid() + 1), /Unsafe Linux cache directory/);
+});

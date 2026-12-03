@@ -1,11 +1,13 @@
 # Standalone macOS ARM64 build
 
-> Current delivery automation: see
+> For the Linux x64 build and current combined release path, see the
+> [Linux preview and combined-candidate guide](delivery/linux-x64-preview.md).
+> Historical macOS delivery automation: see
 > [policy-gated binary CD](delivery/binary-cd-integration.md) and the
 > [macOS preview install guide](delivery/macos-preview-install.md). The dated
 > notarization/clean-Mac prerequisites below describe the earlier notarized
 > promotion path; the explicit unnotarized preview accepts those documented
-> limitations without claiming they passed. No publication was performed.
+> limitations without claiming they passed. The original build phase performed no publication.
 
 Implementation of the [checklist](standalone-binary-checklist.md), informed by the
 [spike](standalone-binary-spike.md). This change prepares a reviewable binary and
@@ -119,7 +121,7 @@ need manual inspection; do not delete cache files while a daemon may still use t
 Installation channel is detected with Node's SEA API, not PATH or environment
 heuristics. Standalone daemons invoke the executable directly. Binary updates are
 manual: replace the downloaded executable; if Homebrew owns the installation, use
-`brew upgrade craig`. The UI gives conditional guidance instead of guessing Homebrew
+`brew upgrade craig-cli`. The UI gives conditional guidance instead of guessing Homebrew
 ownership, and cannot invoke npm installation or restart into an npm bundle. npm
 installs retain their existing behavior. Git, gh and coding-agent CLIs remain
 external tools; the standalone binary only removes the separate Node prerequisite.

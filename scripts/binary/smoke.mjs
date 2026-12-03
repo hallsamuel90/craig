@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { spawn } from "node-pty";
+import { hostTarget } from "./targets.mjs";
 
 const exec = promisify(execFile);
 const root = await realpath(await mkdtemp(path.join(tmpdir(), "craig-binary-smoke-")));
@@ -22,7 +23,9 @@ await copyFile(path.resolve(candidate), binary);
 await chmod(binary, 0o755);
 const env = { ...process.env, HOME: home, PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, SHELL: "/bin/sh", TERM: "xterm-256color", CI: "", CRAIG_DISABLE_COMMAND_PATH_FALLBACKS: "1" };
 for (const key of ["CRAIG_AGENT_CAPABILITY", "CRAIG_AGENT_TAB_ID", "CRAIG_TASK_ID", "CRAIG_WORKSPACE_ROOT", "NODE_PATH", "NODE_OPTIONS"]) delete env[key];
-for (const name of ["node", "npm", "bun"]) {
+delete env.XDG_CACHE_HOME;
+if (hostTarget === "linux-x64") env.XDG_CACHE_HOME = path.join(home, "xdg-cache");
+for (const name of ["node", "nodejs", "npm", "npx", "bun", "bunx"]) {
   const file = path.join(bin, name);
   await writeFile(file, `#!/bin/sh\necho unexpected-${name} >> "$HOME/runtime-used"\nexit 99\n`);
   await chmod(file, 0o755);
@@ -94,8 +97,16 @@ try {
   }
   const info = JSON.parse((await cli(["--binary-info"])).stdout);
   assert.equal(info.version, version);
-  assert.equal(info.target, "darwin-arm64");
-  const cacheRoot = path.join(home, "Library/Caches/craig/runtime-v1");
+  assert.equal(info.target, hostTarget);
+  const cacheRoot = path.join(env.XDG_CACHE_HOME ?? path.join(home, "Library/Caches"), "craig/runtime-v1");
+  if (hostTarget === "linux-x64") {
+    await command(binary, ["__craig-binary-native-check"]);
+    const relative = { ...env, XDG_CACHE_HOME: "relative-cache" };
+    assert.match((await exec(binary, ["--help"], { cwd: project, env: relative, timeout: 20000 })).stdout, /Craig commands/);
+    assert.ok((await readdir(path.join(home, ".cache/craig/runtime-v1"))).some((name) => name.startsWith(`${info.payloadIdentity}-`)));
+    await assert.rejects(readFile(path.join(project, "relative-cache")), { code: "ENOENT" });
+    console.log("PASS Linux native ABI load and relative XDG fallback");
+  }
   const generations = (await readdir(cacheRoot)).filter((name) => name.startsWith(`${info.payloadIdentity}-`));
   assert.equal(generations.length, 1);
   const damaged = path.join(cacheRoot, generations[0]);
