@@ -1,5 +1,16 @@
 # craig-cli
 
+## 0.23.3
+
+### Patch Changes
+
+- dd31e88: Prepare the Linux x64 standalone preview and a combined macOS ARM64 and Linux x64
+  release candidate with a Homebrew upgrade for the canonical `craig-cli` formula.
+  The executable remains `craig`. npm installs and manual standalone upgrades
+  are unchanged.
+- dd31e88: Match runtime discovery and delegated agent launch acknowledgements by request ID so asynchronous terminal and lifecycle updates cannot falsely report a failed runtime or PTY launch.
+- 9a401df: Fix Craig startup through global npm symlinks, including fnm launchers, by resolving pinned runtime dependencies from the real CLI bundle path.
+
 ## 0.23.2
 
 ### Patch Changes
