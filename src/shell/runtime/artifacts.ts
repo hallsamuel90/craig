@@ -107,7 +107,7 @@ export async function pinRuntimeArtifact(paths: CraigPaths, bundleOverride?: str
     const standalone = !bundleOverride && getInstallationChannel() === "standalone";
     let bundle = standalone ? process.execPath : bundleOverride ?? process.argv[1];
     if (!bundle) throw new Error("Cannot resolve the runtime executable.");
-    let dependencyBase = bundle;
+    let dependencyBase: string | undefined;
     if (!standalone && !bundleOverride && typeof __CRAIG_BUILD_ID__ === "undefined") {
       const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
       bundle = path.join(buildDirectory, "cli.js");
@@ -122,7 +122,7 @@ export async function pinRuntimeArtifact(paths: CraigPaths, bundleOverride?: str
     } else {
       await cp(bundle, path.join(temporary, "cli.js"));
       await writeFile(path.join(temporary, "package.json"), JSON.stringify({ type: "module" }), { mode: 0o600 });
-      await materializeRuntimeDependencies(dependencyBase, temporary);
+      await materializeRuntimeDependencies(dependencyBase ?? bundle, temporary);
     }
     const files = await contentManifest(temporary);
     const nodeAbi = process.versions.modules!;

@@ -1,7 +1,7 @@
 import { stopFixtureRuntimes } from "./runtime-fixtures.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { test, expect, vi } from "vitest";
@@ -11,10 +11,11 @@ import { createDaemonPtyRuntime, requestDaemonShutdown } from "../src/ui/pty/dae
 import { readPrivateRecord, type RuntimeRecord } from "../src/shell/runtime/records.js";
 const execute = promisify(execFile);
 
-test("a pinned runtime retains its complete dependency closure after the original packaged installation is removed", async () => {
+test("a symlinked packaged launcher pins its runtime dependencies and survives removal of the installation", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "craig-packaged-host-")).then((value) => realpath(value));
   const paths = await createCraigState(root, []);
   const installation = path.join(root, "installation-a"); const cache = path.join(root, "cache");
+  const launcher = path.join(root, "bin", "craig");
   const artifactBundle = path.resolve("packages/cli/dist/cli.js");
   await execute(process.execPath, [path.resolve("scripts/build-npm.mjs")]);
   await mkdir(installation);
@@ -29,10 +30,13 @@ test("a pinned runtime retains its complete dependency closure after the origina
   const connect = () => createDaemonPtyRuntime({ paths, workspaceRoot: root, viewClient, resolveSessionSpec: () => ({ cwd: root, command }) });
   const text = (client: NonNullable<typeof first>) => client.getViewState("fixture:agent").rows.map((row) => row.segments.map((segment) => segment.text).join("")).join("\n");
   try {
-    await execute(process.execPath, [path.join(installation, "cli.js"), "__craig-runtime-bootstrap", root], { cwd: root, env });
+    await mkdir(path.dirname(launcher));
+    await symlink(path.relative(path.dirname(launcher), path.join(installation, "cli.js")), launcher);
+    await execute(process.execPath, [launcher, "__craig-runtime-bootstrap", root], { cwd: root, env });
     const control = await readPrivateRecord<RuntimeRecord>(path.join(paths.runtimeDir, "control.json"));
     expect(control?.artifact.startsWith(cache)).toBe(true);
     const manifest = await verifyRuntimeArtifact(control!.artifact);
+    expect(Object.keys(manifest.files)).toContain("node_modules/@xterm/headless/package.json");
     expect(Object.keys(manifest.files)).toContain("node_modules/node-pty/build/Release/pty.node");
     expect(Object.keys(manifest.files).some((name) => name.startsWith("node_modules/terminal-kit/"))).toBe(true);
     first = await connect(); await first.ensureSession("fixture", "fixture:agent", { columns: 300, rows: 30 }); first.setViewedTab("fixture:agent");
