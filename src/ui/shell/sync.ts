@@ -1,4 +1,4 @@
-import { taskFuryPlans, inspectedFury, furyInspectionRows, isFurySelectable, priorInspectedRevision, furyDocumentLines } from "./fury-inspection.js";
+import { taskFuryPlans, inspectedFury, furyInspectionRows, isFurySelectable, priorInspectedRevision, furyDocumentLines, savedFuryFileContent } from "./fury-inspection.js";
 import { withRuntimeMutation } from "../../shell/runtime/mutation.js";
 import type { TaskCreationOptions } from "../../domain/task/index.js";
 import { createRootTaskAndSession } from "../../shell/delegation.js";
@@ -155,7 +155,11 @@ export function getShellKeyOptions(ctx: AppContext, shell: ControlShellState) {
     ...(pending ? { firstPendingFury: { taskId: pending.rootTaskId, planId: pending.id } } : {}),
     furyPlanIds: [...fury].reverse().map(record => record.plan.id),
     furyRowIds: furyInspectionRows(fury, shell).map(row => row.id).filter(isFurySelectable),
-    furyLineCount: selectedFury ? furyDocumentLines(selectedFury, shell.furyInspection?.document ?? "diagram", ctx.furyYaml.get(selectedFury.plan.definitionHash), priorInspectedRevision(fury, selectedFury)).length : 0,
+    furyLineCount: selectedFury
+      ? shell.furyInspection?.document === "yaml"
+        ? savedFuryFileContent(selectedFury.plan, ctx.furyYaml.get(selectedFury.plan.definitionHash)).lines.length
+        : furyDocumentLines(selectedFury, shell.furyInspection?.document ?? "diagram", priorInspectedRevision(fury, selectedFury)).length
+      : 0,
     centerTabIds: buildCenterTabIds(selectedTask, shell),
     ptyTabIds: selectedTask?.ptyTabs.map((tab) => tab.id) ?? [],
     filePathIds: selectedInspection?.filePaths ?? [],

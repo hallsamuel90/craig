@@ -96,6 +96,11 @@ steps:
     await writeFile(file, "modified after planning");
     terminal.emitKey("DOWN"); terminal.emitKey("ENTER");
     await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("name: ux-approval-test"));
+    const yamlFrame = stripAnsi(terminal.frames.at(-1) ?? "");
+    expect(stripAnsi(terminal.frames.slice(-4).join(""))).toContain("ui.yaml");
+    expect(yamlFrame).toContain("13 lines · PgUp/PgDn");
+    expect(yamlFrame).toMatch(/8 │ {3}checkpoint:/);
+
     terminal.emitKey("DOWN"); terminal.emitKey("DOWN"); terminal.emitKey("ENTER");
     expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("Worker instructions");
     terminal.emitKey("DOWN"); terminal.emitKey("DOWN");
@@ -105,6 +110,7 @@ steps:
       planHash: plan.planHash, approvedBy: { type: "human", source: "tui" },
     }));
     await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("waiting to start"));
+    expect(stripAnsi(terminal.frames.slice(-4).join(""))).toContain("▸ ✓ Plan approved");
     terminal.emitKey("SHIFT_TAB");
     expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("Worker instructions");
     expect(await listFuryRuns(paths)).toHaveLength(0);

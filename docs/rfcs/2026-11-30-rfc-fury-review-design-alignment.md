@@ -119,10 +119,12 @@ Record the feedback against that pending revision under the same lock as approva
 
 - `1.1` Source audit and interaction mapping: complete as design work. Runtime unchanged.
 - `1.2` Shared-renderer walkthrough of diagram/YAML/action rows: fixture prototype built and reviewed.
-- `1.3` Task-scoped inspection and single-action approval: implemented behind the existing preview toggle, under review in PR #331.
+- `1.3` Task-scoped inspection and single-action approval: merged in PR #331; shared file-viewer and inspector-row consistency corrections are implemented locally.
 - `2.1` Plan feedback and revision comparison: started on `craig/fury-plan-feedback`. Revision comparison is implemented locally. Feedback composition and delivery remain open.
 
 ### Verification summary
+
+- Inspector consistency follow-up shares the selectable-row builder with Files, uses the saved YAML filename and existing file icon, follows Review section spacing, and retains the selected/focused approved row. No empty Actions heading appears for replaced or running plans.
 
 - Revision comparison checks cover same-task and same-source predecessor selection, prompt changes, and opening a plan name and timeout comparison in the shared inspector without approving either revision. Feedback delivery is not implemented or verified.
 
@@ -133,7 +135,7 @@ Record the feedback against that pending revision under the same lock as approva
 
 ### Next resume point
 
-Continue `2.1` with the plan-level feedback composer and durable command receipt. Verify rejection for a replaced revision or unavailable author tab, serialization against approval, and crash/retry behavior without duplicate dispatch. Keep execution-dashboard expansion and automatic approval deferred.
+Ship and try the file-viewer and right-inspector consistency corrections, then continue `2.1` with the plan-level feedback composer and durable command receipt. Verify rejection for a replaced revision or unavailable author tab, serialization against approval, and crash/retry behavior without duplicate dispatch. Keep execution-dashboard expansion and automatic approval deferred.
 
 ## Rollout and handoff
 
