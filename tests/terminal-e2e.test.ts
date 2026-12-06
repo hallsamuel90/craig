@@ -130,7 +130,7 @@ steps:
       env: {
         ...withoutAgentContext(workspaceRoot),
         CI: "",
-        SHELL: process.env.SHELL ?? "/bin/zsh",
+        SHELL: process.env.SHELL ?? (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh"),
         TERM: "xterm-256color",
       },
     });
@@ -227,7 +227,7 @@ steps:
         ...withoutAgentContext(workspaceRoot),
         CI: "",
         PATH: `${codexStubDir}:${process.env.PATH ?? ""}`,
-        SHELL: process.env.SHELL ?? "/bin/zsh",
+        SHELL: process.env.SHELL ?? (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh"),
         TERM: "xterm-256color",
       },
     });
@@ -317,7 +317,7 @@ steps:
         ...withoutAgentContext(workspaceRoot),
         CI: "",
         PATH: `${codexStubDir}:${process.env.PATH ?? ""}`,
-        SHELL: process.env.SHELL ?? "/bin/zsh",
+        SHELL: process.env.SHELL ?? (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh"),
         TERM: "xterm-256color",
       },
     });
@@ -415,7 +415,7 @@ steps:
         ...withoutAgentContext(workspaceRoot),
         CI: "",
         PATH: `${stubDir}:${process.env.PATH ?? ""}`,
-        SHELL: process.env.SHELL ?? "/bin/zsh",
+        SHELL: process.env.SHELL ?? (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh"),
         TERM: "xterm-256color",
       },
     });
@@ -489,7 +489,7 @@ steps:
         ...withoutAgentContext(workspaceRoot),
         CI: "",
         PATH: `${codexStubDir}:${process.env.PATH ?? ""}`,
-        SHELL: process.env.SHELL ?? "/bin/zsh",
+        SHELL: process.env.SHELL ?? (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh"),
         TERM: "xterm-256color",
       },
     });
@@ -706,7 +706,7 @@ setInterval(() => {}, 1000);
           CI: "",
           CODEX_STUB_LAUNCH_FILE: launchFile,
           PATH: `${codexStubDir}:${process.env.PATH ?? ""}`,
-          SHELL: process.env.SHELL ?? "/bin/zsh",
+          SHELL: process.env.SHELL ?? (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh"),
           TERM: "xterm-256color",
         },
       });
@@ -729,7 +729,7 @@ setInterval(() => {}, 1000);
           CI: "",
           CODEX_STUB_LAUNCH_FILE: launchFile,
           PATH: `${codexStubDir}:${process.env.PATH ?? ""}`,
-          SHELL: process.env.SHELL ?? "/bin/zsh",
+          SHELL: process.env.SHELL ?? (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh"),
           TERM: "xterm-256color",
         },
       });
