@@ -1,5 +1,13 @@
 # craig-cli
 
+## 0.23.4
+
+### Patch Changes
+
+- bfb24ae: Align the Fury inspector with Files and Review. Use shared selectable rows, the standard file icon and filename for YAML, spaced section headings, and the normal focus indicator after approval.
+- bfb24ae: Show what changed between Fury plan revisions in the task inspector. Review changes to inputs, limits, workers, and checkpoints before approving the new revision.
+- bfb24ae: Use the standard Craig file viewer for saved Fury YAML. Show the filename, file details, and original line numbers without rewrapping the definition.
+
 ## 0.23.3
 
 ### Patch Changes
