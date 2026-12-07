@@ -23,6 +23,8 @@ import {
   mutateFuryReview,
   furyDirs,
   readFuryRun,
+  compareFuryRevisions,
+  previousFuryRevision,
 } from "../src/domain/orchestration/index.js";
 import {
   actOnReview,
@@ -409,6 +411,14 @@ describe("durable fury runtime", () => {
     const revised = await createPlan(fixture.paths, fixture.file, { task_id: "task_root" }, "task_root", human);
     expect(revised.plan.id).not.toBe(first.plan.id);
     expect(await listPendingFuryPlans(fixture.paths)).toMatchObject([{ id: revised.plan.id }]);
+    const otherTask = { ...first.plan, rootTaskId: "task_other" };
+    const otherSource = { ...first.plan, sourceFile: ".craig/fury/other.yaml" };
+    expect(previousFuryRevision(revised.plan, [revised.plan, otherTask, otherSource])).toBeUndefined();
+    expect(previousFuryRevision(revised.plan, [revised.plan, otherTask, otherSource, first.plan])).toEqual(first.plan);
+    expect(compareFuryRevisions(first.plan, revised.plan)).toEqual([
+      { label: expect.stringContaining("Instructions"), before: "Inspect the task.", after: "Inspect carefully." },
+    ]);
+
   });
 
   test("only plans definitions under .craig/fury and binds concrete task targets to the planning task", async () => {

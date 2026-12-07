@@ -1,8 +1,11 @@
+import { inspectionItemRow, inspectionGroup } from "./inspection-rows.js";
+import { getFileIcon, getFileIconColor } from "../icons.js";
 import { stripVTControlCharacters } from "node:util";
-import type { listFuryPlanInspections } from "../../domain/orchestration/index.js";
+import { compareFuryRevisions, previousFuryRevision, type FuryPlan, type listFuryPlanInspections } from "../../domain/orchestration/index.js";
 import { characterWidth } from "../render.js";
 import type { ControlShellState } from "../state.js";
 import type { ShellInspectionRow, WorkspaceShellModel } from "./data.js";
+import type { InspectionContent } from "./task-local-inspection.js";
 
 export type FuryPlanInspection = Awaited<ReturnType<typeof listFuryPlanInspections>>[number];
 
@@ -18,35 +21,61 @@ export function inspectedFury(model: WorkspaceShellModel, state: ControlShellSta
 export function furyInspectionRows(records: FuryPlanInspection[], state: ControlShellState): ShellInspectionRow[] {
   const current = records.find(record => record.plan.id === state.furyInspection?.planId);
   if (!current) return [];
-  const row = (id: string, text: string): ShellInspectionRow => ({
-    id, text: clean(text), selected: state.furyInspection?.row === id || (id === "approved" && state.furyInspection?.row === "approve"),
-    focused: state.focusedRegion === "inspector" && state.furyInspection?.row === id,
-  });
+  const selectedId = current.status === "approved" && state.furyInspection?.row === "approve"
+    ? "approved" : state.furyInspection?.row ?? null;
+  const row = (id: string, text: string): ShellInspectionRow =>
+    inspectionItemRow(id, [{ text: clean(text) }], selectedId, state.focusedRegion === "inspector");
+  const filename = savedFuryFileContent(current.plan, undefined).title;
+  const iconColor = getFileIconColor(filename);
+  const yamlRow = inspectionItemRow("yaml", [
+    { text: getFileIcon(filename), ...(iconColor ? { style: { fg: iconColor } } : {}) },
+    { text: filename },
+  ], selectedId, state.focusedRegion === "inspector");
   const status = current.status === "approved" ? "Approved · waiting to start"
     : current.status === "pending" ? "Plan ready for review"
     : current.status === "superseded" ? "Replaced · select new revision"
     : `Run: ${current.status.slice(4).replaceAll("_", " ")}`;
   return [
-    { id: "heading", text: clean(current.plan.name), muted: true },
+    { id: "heading", text: "PLAN", muted: true },
+    { id: "plan-name", text: clean(current.plan.name) },
     { id: "status", text: status },
-    ...(records.length > 1 ? records.filter(record => record !== current && record.status !== "superseded").map(record =>
-      row(`plan:${record.plan.id}`, `${record.plan.name} · ${record.status}`)) : []),
-    { id: "spacer", text: "", muted: true },
-    row("diagram", "Diagram"), row("yaml", "Definition YAML"), row("scope", "Resolved scope"),
-    { id: "steps", text: "STEPS", muted: true },
-    ...current.plan.steps.map(step => row(`step:${step.id}`, step.id)),
-    { id: "actions", text: "ACTIONS", muted: true },
-    ...(current.status === "pending" ? [row("approve", "Approve plan")] : current.status === "approved"
-      ? [row("approved", "✓ Plan approved")] : []),
+    ...inspectionGroup("plans", "OTHER PLANS",
+      records.filter(record => record !== current && record.status !== "superseded").map(record =>
+        row(`plan:${record.plan.id}`, `${record.plan.name} · ${record.status}`))),
+    ...inspectionGroup("documents", "DOCUMENTS", [
+      row("diagram", "Diagram"), yamlRow, row("scope", "Resolved scope"),
+      ...(priorInspectedRevision(records, current) ? [row("revision", "What changed")] : []),
+    ]),
+    ...inspectionGroup("steps", "STEPS", current.plan.steps.map(step => row(`step:${step.id}`, step.id))),
+    ...inspectionGroup("actions", "ACTIONS", current.status === "pending"
+      ? [row("approve", "Approve plan")]
+      : current.status === "approved" ? [row("approved", "✓ Plan approved")] : []),
   ];
 }
 
 export function isFurySelectable(id: string): boolean {
-  return ["diagram", "yaml", "scope", "approve"].includes(id) || id.startsWith("step:") || id.startsWith("plan:");
+  return ["diagram", "yaml", "scope", "revision", "approve"].includes(id) || id.startsWith("step:") || id.startsWith("plan:");
 }
 
-export function furyDocumentLines(record: FuryPlanInspection, document: string, yaml?: string | null): string[] {
+export function priorInspectedRevision(records: readonly FuryPlanInspection[], current: FuryPlanInspection) {
+  return previousFuryRevision(current.plan, records.map(record => record.plan));
+}
+
+export function furyDocumentLines(record: FuryPlanInspection, document: string, previous?: FuryPlan): string[] {
   const { plan } = record;
+  if (document === "revision") {
+    if (!previous) return ["No previous revision for this plan."];
+    const changes = compareFuryRevisions(previous, plan);
+    return wrapped([
+      "Changes from previous revision", "",
+      `Previous: ${previous.name} (${previous.planHash.slice(0, 8)})`,
+      `Current:  ${plan.name} (${plan.planHash.slice(0, 8)})`, "",
+      ...(changes.length ? changes.flatMap(change => [
+        change.label,
+        ...(change.before !== undefined ? [`  Before: ${change.before}`, `  After:  ${change.after}`] : []), "",
+      ]) : ["No changes to resolved scope."]),
+    ]);
+  }
   if (document === "diagram") {
     const fork = simpleFork(record);
     const ids = new Map(plan.steps.map((step, index) => [step.id, index + 1]));
@@ -66,10 +95,6 @@ export function furyDocumentLines(record: FuryPlanInspection, document: string, 
         "",
       ])),
     ]);
-  }
-  if (document === "yaml") {
-    return yaml === undefined ? ["Loading saved definition…"] : yaml === null
-      ? ["Saved definition is unavailable."] : wrapped(yaml.split(/\r?\n/), 36);
   }
   const steps = document.startsWith("step:") ? plan.steps.filter(step => step.id === document.slice(5)) : plan.steps;
   return wrapped([
@@ -91,6 +116,19 @@ export function furyDocumentLines(record: FuryPlanInspection, document: string, 
       ]), "",
     ]),
   ]);
+}
+
+export function savedFuryFileContent(plan: FuryPlan, source: string | null | undefined): InspectionContent {
+  const title = clean(plan.sourceFile).replaceAll("\n", " ").replaceAll("\t", " ").split("/").at(-1) || "Fury definition";
+  return {
+    path: title,
+    title,
+    status: source === undefined ? "empty" : source === null ? "error" : "ready",
+    lines: source == null
+      ? [source === undefined ? "Loading saved definition…" : "Saved definition is unavailable."]
+      : source.split(/\r?\n/).map(line => clean(line).replaceAll("\t", "    ")),
+    byteLength: source == null ? null : Buffer.byteLength(source),
+  };
 }
 
 function simpleFork(record: FuryPlanInspection): string[] | null {

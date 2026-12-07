@@ -96,6 +96,11 @@ steps:
     await writeFile(file, "modified after planning");
     terminal.emitKey("DOWN"); terminal.emitKey("ENTER");
     await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("name: ux-approval-test"));
+    const yamlFrame = stripAnsi(terminal.frames.at(-1) ?? "");
+    expect(stripAnsi(terminal.frames.slice(-4).join(""))).toContain("ui.yaml");
+    expect(yamlFrame).toContain("13 lines · PgUp/PgDn");
+    expect(yamlFrame).toMatch(/8 │ {3}checkpoint:/);
+
     terminal.emitKey("DOWN"); terminal.emitKey("DOWN"); terminal.emitKey("ENTER");
     expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("Worker instructions");
     terminal.emitKey("DOWN"); terminal.emitKey("DOWN");
@@ -105,6 +110,7 @@ steps:
       planHash: plan.planHash, approvedBy: { type: "human", source: "tui" },
     }));
     await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("waiting to start"));
+    expect(stripAnsi(terminal.frames.slice(-4).join(""))).toContain("▸ ✓ Plan approved");
     terminal.emitKey("SHIFT_TAB");
     expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("Worker instructions");
     expect(await listFuryRuns(paths)).toHaveLength(0);
@@ -167,11 +173,23 @@ steps:
     await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("1 Fury plan to approve"), { timeout: 2500 });
     terminal.emitKey("f");
     for (let i = 0; i < 4; i++) terminal.emitKey("DOWN");
-    await writeFile(file, yaml.replace("original-plan", "revised-plan"));
-    await createPlan(paths, file, {}, "task_20260430_02", actor);
+    await writeFile(file, yaml.replace("original-plan", "revised-plan").replace("10m", "12m"));
+    const { plan: replacement } = await createPlan(paths, file, {}, "task_20260430_02", actor);
     terminal.emitKey("ENTER");
     await vi.waitFor(() => expect(stripAnsi(terminal.frames.at(-1) ?? "")).toContain("revised-plan"));
     await expect(readFuryApproval(paths, plan.id)).rejects.toMatchObject({ code: "FURY_APPROVAL_REQUIRED" });
+
+    terminal.emitKey("f");
+    for (let i = 0; i < 3; i++) terminal.emitKey("DOWN");
+    terminal.emitKey("ENTER");
+    const comparison = stripAnsi(terminal.frames.at(-1) ?? "");
+    expect(comparison).toContain("WHAT CHANGED");
+    expect(comparison).toContain("Changes from previous revision");
+    expect(comparison).toContain("Before: original-plan");
+    expect(comparison).toContain("After:  revised-plan");
+    expect(comparison).toContain("Timeout (seconds)");
+    expect(comparison).toContain("After:  720");
+    await expect(readFuryApproval(paths, replacement.id)).rejects.toMatchObject({ code: "FURY_APPROVAL_REQUIRED" });
     terminal.emitKey("q");
     await expect(app).resolves.toBe(0);
   });

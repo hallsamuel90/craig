@@ -663,11 +663,13 @@ Records carry a schema version. Readers migrate supported older versions in memo
 - `3.1` Add durable, target-specific prompt dispatch and command inspection/wait/cancel: `implemented, review-hardened, runner-submission, supervisor-wake, and daemon-only launch hardened, and verified`
 - `4.1` Add capability-scoped parent/child delegation and tree cancellation: `implemented, project-scope, linked-repo, durable-startup, and daemon-only launch hardened, and verified`
 - `5.1` Add fury YAML parsing, validation, and dry-run planning: `implemented, review-hardened, and verified`
-- `5.2` Execute and recover an approved Fury DAG with structured completion and intentional human review gates: `implemented; uninterrupted existing-conversation Codex flow and live project-scope acceptance passed; concurrent feedback race fixed with recovery coverage; bounded review/replay burst and six-worker cancellation/review-restart exercise passed; live TUI insertion/reattachment passed; exact-plan TUI approval implemented and verified; native workspace review shipped with full CI verification, subsequently rejected for interaction consistency; shared-inspector redesign audited and prototyped with fixture frames, preview implementation completed locally; Cursor authentication and extended active-work soak remain open`
+- `5.2` Execute and recover an approved Fury DAG with structured completion and intentional human review gates: `implemented; uninterrupted existing-conversation Codex flow and live project-scope acceptance passed; concurrent feedback race fixed with recovery coverage; bounded review/replay burst and six-worker cancellation/review-restart exercise passed; live TUI insertion/reattachment passed; exact-plan TUI approval implemented and verified; native workspace review shipped with full CI verification, subsequently rejected for interaction consistency; shared-inspector redesign audited and prototyped with fixture frames, preview implementation under review in PR #331, revision comparison started; Cursor authentication and extended active-work soak remain open`
 - `5.3` Add guarded retry policies and conditional steps: `deferred`
 - `5.4` Add bounded `foreach` fan-out and dynamic delegation: `deferred`
 
 ### Verification summary
+
+- Follow-up revision comparison verifies same-task and same-source predecessor selection, detects worker instruction changes, and opens the before/after summary in the shared inspector without approving either revision.
 
 - Shared Fury inspector implementation passed the targeted app-shell and real-terminal approval checks. It uses the saved definition, rejects stale approval under the store lock, and leaves the open document in place. No orchestration GA acceptance is implied.
 
@@ -772,7 +774,7 @@ Both isolated daemons were stopped after testing, and the fixture retained its p
 
 ### Next resume point
 
-The owner reviewed the fixture prototype and chose to proceed. Try the implemented shared Fury inspector in Craig before starting plan feedback or revision comparison. Earlier native-review release acceptance below is historical; the interaction design was subsequently rejected. This does not close the remaining orchestration acceptance checks.
+The owner reviewed the fixture prototype and chose to proceed. The shared Fury inspector is open for review in PR #331. Revision comparison is implemented on the follow-up branch. Next wire the plan-level feedback composer and durable command receipt to the authored revision and exact planning agent tab. Earlier native-review release acceptance below is historical; the interaction design was subsequently rejected. This does not close the remaining orchestration acceptance checks.
 
 Keep Phase `5.2` open. The merged-build existing-conversation Codex flow and live project-scope flow now have successful evidence. The feedback concurrency fix was merged in PR #287 with a patch Changeset. The local frozen-build real request-changes/resubmit/approve cycle also passed; repeat a smoke cycle on the released artifact.
 

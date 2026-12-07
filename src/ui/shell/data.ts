@@ -1,8 +1,9 @@
-import { taskFuryPlans, inspectedFury, furyInspectionRows, furyDocumentLines, type FuryPlanInspection } from "./fury-inspection.js";
+import { inspectionItemRow } from "./inspection-rows.js";
+import { taskFuryPlans, inspectedFury, furyInspectionRows, priorInspectedRevision, furyDocumentLines, savedFuryFileContent, type FuryPlanInspection } from "./fury-inspection.js";
 import type { FuryPlan } from "../../domain/orchestration/index.js";
 import path from "node:path";
 
-import type { InspectionDiffGroup, InspectionDiffRow, TaskLocalInspection } from "./task-local-inspection.js";
+import type { InspectionContent, InspectionDiffGroup, InspectionDiffRow, TaskLocalInspection } from "./task-local-inspection.js";
 import {
   CHECK_ICON_FAILED,
   CHECK_ICON_NONE,
@@ -195,7 +196,10 @@ export function buildShellData(
   const furyRecords = taskFuryPlans(model, selectedTask?.id ?? null);
   const fury = inspectedFury(model, state);
   const document = state.furyInspection?.document ?? "diagram";
-  const tabs = buildCenterTabs(state, selectedTask, activeTabId, activity);
+  const tabs = buildCenterTabs(state, selectedTask, activeTabId, activity).map(tab =>
+    tab.id === INSPECTION_TAB_ID && state.openInspectionKind === "fury" && document === "yaml" && fury
+      ? { ...tab, label: savedFuryFileContent(fury.plan, undefined).title }
+      : tab);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? { id: "agent", label: "CODEX" };
   const selectedInspection = model.inspection?.taskId === selectedTask?.id ? model.inspection : null;
   const repoLabel = selectedRepo?.name ?? "no repo";
@@ -260,7 +264,7 @@ export function buildShellData(
       agent: agentLabel,
     },
     centerTranscript: activeTabId === INSPECTION_TAB_ID && state.openInspectionKind === "fury" && fury
-      ? buildFuryTranscript(fury, document, state.furyInspection?.offset ?? 0, furyYaml?.get(fury.plan.definitionHash))
+      ? buildFuryTranscript(fury, document, state.furyInspection?.offset ?? 0, furyYaml?.get(fury.plan.definitionHash), priorInspectedRevision(furyRecords, fury))
       : buildCenterTranscript(activeTabId, state, selectedRepo, selectedTask, state.workspaceBrowser, selectedInspection, selectedWorkspace),
     tabs,
     rightContext: buildContextRows(selectedRepo, selectedTask),
@@ -628,18 +632,17 @@ function formatPtyTabLabel(tab: TaskPtyTabRecord): string {
 function formatInspectionTabLabel(state: ControlShellState): string {
   if (state.openInspectionKind === "fury") {
     const document = state.furyInspection?.document;
-    return document === "yaml" ? "YAML" : document === "scope" ? "RESOLVED SCOPE" : document?.startsWith("step:") ? "WORKER SCOPE" : "DIAGRAM";
+    return document === "yaml" ? "YAML" : document === "revision" ? "WHAT CHANGED" : document === "scope" ? "RESOLVED SCOPE" : document?.startsWith("step:") ? "WORKER SCOPE" : "DIAGRAM";
   }
   const selectedPath = state.openInspectionKind === "diff" ? state.selectedDiffPath : state.selectedFilePath;
   const base = selectedPath ? path.basename(selectedPath) : state.inspectionMode.toUpperCase();
   return state.openInspectionKind === "diff" ? `${base} Δ` : base;
 }
 
-function buildFuryTranscript(record: FuryPlanInspection, document: string, offset: number, yaml?: string | null): ShellCenterLine[] {
-  const lines = furyDocumentLines(record, document, yaml);
+function buildFuryTranscript(record: FuryPlanInspection, document: string, offset: number, yaml: string | null | undefined, previous: FuryPlan | undefined): ShellCenterLine[] {
   return document === "yaml"
-    ? renderNumberedContentLines(lines, offset, "yaml")
-    : lines.slice(offset).map(text => ({ text }));
+    ? buildFileContentTranscript(savedFuryFileContent(record.plan, yaml), offset)
+    : furyDocumentLines(record, document, previous).slice(offset).map(text => ({ text }));
 }
 
 function buildFileTranscript(task: TaskRecord | null, inspection: TaskLocalInspection | null, scrollOffset: number): ShellCenterLine[] {
@@ -651,7 +654,10 @@ function buildFileTranscript(task: TaskRecord | null, inspection: TaskLocalInspe
     return textLines(["Files unavailable.", "", inspection?.error ?? "Craig has not loaded file inspection for this task yet."]);
   }
 
-  const content = inspection.selectedFile;
+  return buildFileContentTranscript(inspection.selectedFile, scrollOffset);
+}
+
+function buildFileContentTranscript(content: InspectionContent, scrollOffset: number): ShellCenterLine[] {
   const language = detectLanguage(content.path ?? content.title);
   return [
     { text: content.title },
@@ -1598,13 +1604,7 @@ function buildFileInspectionRows(state: ControlShellState, inspection: TaskLocal
         ? { text: row.label, style: { fg: color } }
         : { text: row.label };
     const segments: TerminalRowSegment[] = [{ text: indent }, iconSegment, labelSegment];
-    return {
-      id: row.path,
-      text: `${indent}${icon}${row.label}`,
-      selected: row.path === selectedTreePath,
-      focused: row.path === selectedTreePath && state.focusedRegion === "inspector",
-      segments,
-    };
+    return inspectionItemRow(row.path, segments, selectedTreePath, state.focusedRegion === "inspector");
   })];
 }
 

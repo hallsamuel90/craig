@@ -455,7 +455,8 @@ export function scrollInspectionContent(state: ControlShellState, delta: number,
   if (state.focusedRegion === "center" && state.activeTab === INSPECTION_TAB_ID) {
     if (state.openInspectionKind === "fury" && state.furyInspection) {
       const view = state.furyInspection;
-      const offset = clamp(view.offset + delta, 0, Math.max(0, (options.furyLineCount ?? 0) - 1));
+      const visibleRows = view.document === "yaml" ? options.pageRows ?? 10 : 1;
+      const offset = clamp(view.offset + delta, 0, Math.max(0, (options.furyLineCount ?? 0) - visibleRows));
       return result({ state: { ...state, furyInspection: { ...view, offset } }, changed: offset !== view.offset });
     }
     if (state.openInspectionKind === "file") {
