@@ -30,6 +30,7 @@ export interface TerminalScreenRow {
 // Runtime-owned contract: consumers never inspect backend buffers or parser state.
 /* eslint-disable no-unused-vars */
 export interface TerminalEmulator {
+  readonly bracketedPaste?: boolean;
   readonly backend?: TerminalBackend;
   // Resolves after parsing so the next screen read observes this chunk.
   write(chunk: string): Promise<void>;

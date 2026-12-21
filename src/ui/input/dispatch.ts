@@ -1202,6 +1202,15 @@ export function onKey(ctx: AppContext, name: unknown): void {
   ctx.exit(0);
 }
 
+export function onPaste(ctx: AppContext, text: string): void {
+  if (ctx.state.mode !== "main" || ctx.state.shell.inputMode !== "terminal") return;
+  flushPendingTerminalKeySequence(ctx);
+  ctx.lastTerminalKey = null;
+  ctx.suppressTerminalEnterOnAttach = false;
+  if (ctx.state.shell.terminal.scrolledBack || ctx.pendingScrollLines < 0) scrollTerminalViewportToBottom(ctx);
+  ctx.ptyRuntime.write(text);
+}
+
 export function onUnknown(ctx: AppContext, input: unknown): void {
   const raw = inputToString(input);
   if (ctx.state.mode !== "main" || ctx.state.shell.inputMode !== "terminal" || raw.length === 0) {

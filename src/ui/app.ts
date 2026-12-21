@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import type * as TerminalKitModule from "terminal-kit";
+import { createPasteInput } from "./input/paste.js";
 import { withUtf8InputBoundaries } from "./input/utf8.js";
 
 import { randomUUID } from "node:crypto";
@@ -54,7 +55,7 @@ import {
 import { hydrateOpenPtyTabs, syncInputCapture } from "./pty/manager.js";
 import { pollPullRequests } from "./workspace/pr-polling.js";
 import { GitHubPollCoordinator, type GitHubPollView } from "../shell/github-poll-coordinator.js";
-import { onKey, onUnknown, onMouse } from "./input/dispatch.js";
+import { onKey, onUnknown, onMouse, onPaste } from "./input/dispatch.js";
 import { Heartbeat } from "../shell/heartbeat.js";
 import { readExternalFile } from "./shell/task-local-inspection.js";
 import { logBackgroundError } from "./actions/index.js";
@@ -82,7 +83,6 @@ export interface TerminalAppOptions {
 const require = createRequire(import.meta.url);
 const terminalKit = require("terminal-kit") as typeof TerminalKitModule;
 const terminal = terminalKit.terminal as typeof terminalKit.terminal & { onStdin: ReturnType<typeof withUtf8InputBoundaries> };
-terminal.onStdin = withUtf8InputBoundaries(terminal.onStdin);
 
 function getRunnerOptionsState(state: Extract<AppState, { mode: "overlay" }>): RunnerOptionsState {
   return state.runnerOptions ?? { menuIndex: state.menuIndex, message: state.optionsMessage };
@@ -246,6 +246,29 @@ export async function startTerminalApp(options: TerminalAppOptions = {}): Promis
     const isWorkspaceSplash = () => ctx.state.mode === "overlay"
       && (ctx.state.variant === "boot" || ctx.state.variant === "pause");
 
+    const originalInput = terminal.onStdin;
+    const pasteInput = createPasteInput(originalInput, (text) => onPaste(ctx, text));
+    let pasteTab: string | null = null;
+    if (activeTerminal === terminal) {
+      terminal.onStdin = withUtf8InputBoundaries((chunk) => {
+        if (pasteTab) pasteInput.receive(chunk);
+        else originalInput(chunk);
+      });
+    }
+    const syncPaste = (force = false) => {
+      if (activeTerminal !== terminal) return;
+      const shell = ctx.state.mode === "main" ? ctx.state.shell : null;
+      const tab = shell?.inputMode === "terminal" ? shell.selectedPtyTabId : null;
+      // Older session hosts lack mode metadata. Existing agent tabs already
+      // receive bracketed prompts through the runner submission protocol.
+      const next = tab && (ctx.ptyRuntime.getViewState(tab).bracketedPaste ?? isAgentTabId(tab)) ? tab : null;
+      if (next !== pasteTab) {
+        pasteInput.reset();
+        pasteTab = next;
+      } else if (!force) return;
+      activeTerminal.noFormat(next ? "\x1b[?2004h" : "\x1b[?2004l");
+    };
+
     handlePtyLifecycle = (message) => {
       if (ctx.state.mode === "main" || ctx.state.mode === "overlay") ctx.state = { ...ctx.state, shell: { ...ctx.state.shell, actionMessage: message } };
       ctx.render();
@@ -255,6 +278,7 @@ export async function startTerminalApp(options: TerminalAppOptions = {}): Promis
         return;
       }
 
+      syncPaste();
       pendingPtyInvalidation = mergePtyInvalidations(pendingPtyInvalidation, invalidation);
 
       if (!ctx.ptyRenderTimer) {
@@ -469,6 +493,7 @@ export async function startTerminalApp(options: TerminalAppOptions = {}): Promis
         return false;
       }
       syncInputCapture(ctx);
+      syncPaste();
       ctx.ptyRuntime.setPullRequestPollView?.(getPullRequestPollView(ctx.state));
       ctx.ptyRuntime.setViewedTab?.(resolveTerminalViewTabId(ctx, ctx.state.shell));
       const { data, presentation } = buildMainPresentation(ctx.state);
@@ -477,6 +502,7 @@ export async function startTerminalApp(options: TerminalAppOptions = {}): Promis
 
     ctx.render = () => {
       syncInputCapture(ctx);
+      syncPaste();
       const renderState = ctx.state;
       ctx.ptyRuntime.setPullRequestPollView?.(getPullRequestPollView(renderState));
       ctx.ptyRuntime.setViewedTab?.(
@@ -583,6 +609,11 @@ export async function startTerminalApp(options: TerminalAppOptions = {}): Promis
       heartbeat.stop();
       ctx.ptyRuntime.disposeAll();
       activeTerminal.grabInput(false);
+      if (activeTerminal === terminal) {
+        pasteInput.reset();
+        terminal.onStdin = originalInput;
+        activeTerminal.noFormat("\x1b[?2004l");
+      }
       activeTerminal.hideCursor(false);
       activeTerminal.fullscreen(false);
     };
@@ -603,6 +634,7 @@ export async function startTerminalApp(options: TerminalAppOptions = {}): Promis
 
     const handleResume = () => {
       restoreTerminalScreen(ctx);
+      syncPaste(true);
       if (ctx.state.mode === "main" && ctx.state.shell.inputMode === "terminal") {
         ctx.ptyRuntime.resize(getPtySize(getViewport(activeTerminal.width, activeTerminal.height), true, ctx.state.shell.centerZoomed));
         ctx.state = { mode: "main", shell: withTerminalView(ctx, ctx.state.shell) };
