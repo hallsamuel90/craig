@@ -130,6 +130,13 @@ export function createGhosttyEmulator(size: TerminalSize, options: TerminalEmula
     };
     return {
       backend: "ghostty",
+      get bracketedPaste() {
+        if (disposed) return false;
+        const config = "GhosttyTerminalModeConfig";
+        dv().setUint16(scratch + offset(config, "mode"), 2004, true);
+        check(e.ghostty_terminal_get!(terminal, value("GhosttyTerminalData", "MODE"), scratch));
+        return dv().getUint8(scratch + offset(config, "value")) !== 0;
+      },
       write(chunk) {
         return enqueue(async () => {
           // Output always updates the active screen, independent of which

@@ -52,7 +52,12 @@ describe("Craig terminal mode E2E", () => {
     await writeFile(agent, `#!/usr/bin/env node
       const fs = require("node:fs");
       process.stdin.setRawMode(true);
-      process.stdin.on("data", chunk => fs.appendFileSync(${JSON.stringify(inputFile)}, chunk));
+      let received = "";
+      process.stdin.on("data", chunk => {
+        fs.appendFileSync(${JSON.stringify(inputFile)}, chunk);
+        received += chunk.toString();
+        if (received.endsWith("__paste_complete__")) process.stdout.write("\\x1b[?2004h");
+      });
       process.stdout.write("paste_receiver_ready\\r\\n");
       process.stdin.resume();
     `);
@@ -69,16 +74,20 @@ describe("Craig terminal mode E2E", () => {
       await output.waitFor("> Resume workspace", 15_000); child.write("\r");
       await output.waitFor("test task"); child.write("\r");
       await output.waitFor("paste_receiver_ready");
-      // No bracketed-paste support is advertised by the outer TUI, so the
-      // terminal emits a burst of printable keys, not one paste RPC.
+      expect(output.bracketedPaste).toBe(false);
+      // Plain keyboard bursts must still work alongside native clipboard paste.
       const payload = `${"0123456789abcdef".repeat(128)}__paste_complete__`;
       child.write(payload);
       await waitForFileText(inputFile, "__paste_complete__", 12_000);
       expect(await readFile(inputFile, "utf8")).toBe(payload);
-      const bracketed = `\x1b[200~${"café 日本語 🚀\n".repeat(128)}__unicode_complete__\x1b[201~`;
-      child.write(bracketed);
+      await vi.waitFor(() => expect(output.bracketedPaste).toBe(true));
+      const clipboard = `${"café 日本語 🚀\n".repeat(128)}\x1d\t__unicode_complete__`;
+      const bracketed = `\x1b[200~${clipboard}\x1b[201~`;
+      output.paste(child, clipboard);
       await waitForFileText(inputFile, "__unicode_complete__\x1b[201~", 12_000);
       expect(await readFile(inputFile, "utf8")).toBe(payload + bracketed);
+      child.write("\x1d");
+      await vi.waitFor(() => expect(output.bracketedPaste).toBe(false));
     } catch (error) {
       const received = await readFile(inputFile, "utf8").catch(() => "");
       throw new Error(`Paste receiver got ${received.length} characters. ${String(error)}`, { cause: error });
@@ -1041,6 +1050,12 @@ function resolveTestTsxBin(repoRoot: string): string {
 class PtyOutputBuffer {
   value = "";
   private readonly screen = new XtermHeadless.Terminal({ cols: 120, rows: 36, scrollback: 0, allowProposedApi: true });
+
+  get bracketedPaste(): boolean { return this.screen.modes.bracketedPasteMode; }
+
+  paste(child: IPty, text: string): void {
+    child.write(this.bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text);
+  }
 
   connect(child: IPty): void {
     this.screen.onData((reply) => child.write(reply));

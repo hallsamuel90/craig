@@ -31,6 +31,7 @@ export function createXtermEmulator(size: TerminalSize, options: TerminalEmulato
   const terminal = createTerminalEmulator(size);
   return {
     backend: "xterm",
+    get bracketedPaste() { return terminal.modes.bracketedPasteMode; },
     write(chunk) {
       // Keep the existing query contract while isolating reply ownership in
       // the backend. A replacement can use its own parser/callbacks here.

@@ -79,6 +79,7 @@ type DaemonResponse =
 type DaemonOkResponse = Extract<DaemonResponse, { ok: true }>;
 
 interface TerminalViewPatch {
+  bracketedPaste?: boolean;
   backend?: TerminalViewState["backend"];
   status: TerminalViewState["status"];
   error: string | null;
@@ -650,6 +651,7 @@ export class DaemonPtyRuntimeClient {
       }
       this.viewCache.set(message.tabId, {
         status: message.patch.status,
+        ...(message.patch.bracketedPaste !== undefined ? { bracketedPaste: message.patch.bracketedPaste } : {}),
         ...(message.patch.backend ? { backend: message.patch.backend } : {}),
         rows,
         error: message.patch.error,
@@ -1347,6 +1349,7 @@ function buildViewPatch(previous: ClientViewSubscription, view: TerminalViewStat
 
   return {
     status: view.status,
+    ...(view.bracketedPaste !== undefined ? { bracketedPaste: view.bracketedPaste } : {}),
     ...(view.backend ? { backend: view.backend } : {}),
     error: view.error,
     scrolledBack: view.scrolledBack ?? false,
@@ -1358,6 +1361,7 @@ function buildViewPatch(previous: ClientViewSubscription, view: TerminalViewStat
 function hasViewMetadataChanged(previous: TerminalViewState | null, view: TerminalViewState): boolean {
   return !previous ||
     previous.status !== view.status ||
+    previous.bracketedPaste !== view.bracketedPaste ||
     previous.backend !== view.backend ||
     previous.error !== view.error ||
     (previous.scrolledBack ?? false) !== (view.scrolledBack ?? false) ||
@@ -1366,9 +1370,10 @@ function hasViewMetadataChanged(previous: TerminalViewState | null, view: Termin
 
 function hasPatchMetadataChanged(
   previous: TerminalViewState,
-  patch: Pick<TerminalViewPatch, "status" | "backend" | "error" | "scrolledBack" | "rowCount">,
+  patch: Pick<TerminalViewPatch, "status" | "bracketedPaste" | "backend" | "error" | "scrolledBack" | "rowCount">,
 ): boolean {
   return previous.status !== patch.status ||
+    previous.bracketedPaste !== patch.bracketedPaste ||
     previous.backend !== patch.backend ||
     previous.error !== patch.error ||
     (previous.scrolledBack ?? false) !== patch.scrolledBack ||
