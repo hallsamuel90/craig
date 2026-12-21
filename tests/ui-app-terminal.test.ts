@@ -3061,6 +3061,8 @@ steps:
     const cache = join(root, "cache"); const previousCache = process.env.CRAIG_RUNTIME_CACHE;
     process.env.CRAIG_RUNTIME_CACHE = cache;
     const stubDir = await createStubCommands(root); process.env.PATH = `${stubDir}:${originalPath}`;
+    // Unrelated PR polling must not mutate the task snapshot under inspection.
+    process.env.CRAIG_TEST_GH_MODE = "no-pr";
     await writeFile(join(stubDir, "codex-stub.sh"), `#!/bin/sh
 if [ "$1" = "--help" ]; then exit 0; fi
 exec '${process.execPath}' -e 'setInterval(() => {}, 1000)'

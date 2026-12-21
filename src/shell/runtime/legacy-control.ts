@@ -224,6 +224,9 @@ export class DaemonPtyRuntimeClient {
   upgradePendingMessage: string | null = null;
   private nextRequestId = 1;
   private readonly pending = new Map<number, PendingRequest>();
+  // A paste arrives as hundreds of key events in one turn. Keep requests in
+  // order without overflowing the control service's bounded admission queue.
+  private requestQueue: Promise<unknown> = Promise.resolve();
   private readonly viewRevisionByTab = new Map<string, number>();
   private viewPersistence: Promise<void> = Promise.resolve();
   private readonly viewCache = new Map<string, TerminalViewState>();
@@ -528,7 +531,23 @@ export class DaemonPtyRuntimeClient {
     await this.send({ type: "shutdown" });
   }
 
-  private async send(request: Omit<DaemonRequest, "id"> & Record<string, unknown>): Promise<DaemonOkResponse> {
+  private send(request: Omit<DaemonRequest, "id"> & Record<string, unknown>): Promise<DaemonOkResponse> {
+    // View acknowledgements finish the current request after its response has
+    // arrived. They must complete before releasing that request's queue slot.
+    if (request.type === "acknowledgeView") return this.sendNow(request);
+    const socket = this.socket;
+    const admissionToken = runtimeMutationContext.getStore();
+    const work = this.requestQueue.then(() => {
+      if (this.socket !== socket) throw new RuntimeAcknowledgementUncertainError("Control changed before the queued request was sent; input was not replayed.");
+      return admissionToken
+        ? runtimeMutationContext.run(admissionToken, () => this.sendNow(request))
+        : runtimeMutationContext.exit(() => this.sendNow(request));
+    });
+    this.requestQueue = work.catch(() => undefined);
+    return work;
+  }
+
+  private async sendNow(request: Omit<DaemonRequest, "id"> & Record<string, unknown>): Promise<DaemonOkResponse> {
     if (this.closed || this.socket.destroyed) {
       if (this.splitRuntime) throw new RuntimeAcknowledgementUncertainError("Control is unavailable; reopen Craig to reattach to the existing session.");
       throw new Error("Craig PTY daemon connection is closed.");

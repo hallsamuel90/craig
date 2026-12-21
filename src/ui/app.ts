@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import type * as TerminalKitModule from "terminal-kit";
+import { withUtf8InputBoundaries } from "./input/utf8.js";
 
 import { randomUUID } from "node:crypto";
 import { processAlive } from "../shell/runtime/discovery.js";
@@ -80,7 +81,8 @@ export interface TerminalAppOptions {
 
 const require = createRequire(import.meta.url);
 const terminalKit = require("terminal-kit") as typeof TerminalKitModule;
-const terminal = terminalKit.terminal;
+const terminal = terminalKit.terminal as typeof terminalKit.terminal & { onStdin: ReturnType<typeof withUtf8InputBoundaries> };
+terminal.onStdin = withUtf8InputBoundaries(terminal.onStdin);
 
 function getRunnerOptionsState(state: Extract<AppState, { mode: "overlay" }>): RunnerOptionsState {
   return state.runnerOptions ?? { menuIndex: state.menuIndex, message: state.optionsMessage };

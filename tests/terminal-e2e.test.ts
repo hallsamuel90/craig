@@ -18,6 +18,7 @@ import { createPlan } from "../src/shell/fury-runtime.js";
 import { readFuryApproval, listFuryRuns } from "../src/domain/orchestration/index.js";
 import { taskService } from "../src/domain/task/index.js";
 import { createChildTaskAndSession } from "../src/shell/delegation.js";
+import { stopFixtureRuntimes } from "./runtime-fixtures.js";
 import { ensureTaskCapabilities } from "../src/domain/orchestration/index.js";
 
 function withoutAgentContext(workspaceRoot: string): Record<string, string | undefined> {
@@ -30,6 +31,64 @@ function withoutAgentContext(workspaceRoot: string): Record<string, string | und
 }
 
 describe("Craig terminal mode E2E", () => {
+  test.each([false, true])("pastes a large input burst without truncation (Ghostty: %s)", async (ghosttyTerminal) => {
+    const repoRoot = process.cwd();
+    const workspaceRoot = await mkdtemp(join(tmpdir(), "craig-terminal-paste-")).then((value) => realpath(value));
+    const paths = await createCraigState(workspaceRoot, ["task_20260430_02"]);
+    const sourceRepo = join(workspaceRoot, "repo-a");
+    await mkdir(sourceRepo);
+    const timestamp = new Date().toISOString();
+    await writeRepoRecord(workspaceRoot, {
+      id: "repo_a", name: "repo-a", rootPath: sourceRepo, defaultBranch: "main", createdAt: timestamp, updatedAt: timestamp,
+    }, {
+      id: "workspace_repo_a", primaryRepoId: "repo_a", branch: "main", status: "active", linkedRepoIds: [], archivedAt: null, createdAt: timestamp, updatedAt: timestamp,
+    });
+    await writeTaskRecord(workspaceRoot, {
+      id: "task_20260430_02", repoId: "repo_a", workspaceId: "workspace_repo_a", repoRoot: sourceRepo, worktreePath: sourceRepo,
+      selectedPtyTabId: "task_20260430_02:agent",
+    });
+    const inputFile = join(workspaceRoot, "received-input");
+    const agent = join(workspaceRoot, "codex");
+    await writeFile(agent, `#!/usr/bin/env node
+      const fs = require("node:fs");
+      process.stdin.setRawMode(true);
+      process.stdin.on("data", chunk => fs.appendFileSync(${JSON.stringify(inputFile)}, chunk));
+      process.stdout.write("paste_receiver_ready\\r\\n");
+      process.stdin.resume();
+    `);
+    await chmod(agent, 0o755);
+    await configService.save(paths, { previews: { ghosttyTerminal }, runners: { codex: { path: agent } } });
+    await writeLeftPaneTaskUiState(workspaceRoot);
+    const output = new PtyOutputBuffer();
+    const child = spawn(resolveTestTsxBin(repoRoot), [resolve(repoRoot, "src/cli.ts"), "--workspace-root", workspaceRoot], {
+      cwd: workspaceRoot, cols: 120, rows: 36,
+      env: { ...withoutAgentContext(workspaceRoot), CI: "", TERM: "xterm-256color", PATH: `${workspaceRoot}:${process.env.PATH ?? ""}` },
+    });
+    output.connect(child);
+    try {
+      await output.waitFor("> Resume workspace", 15_000); child.write("\r");
+      await output.waitFor("test task"); child.write("\r");
+      await output.waitFor("paste_receiver_ready");
+      // No bracketed-paste support is advertised by the outer TUI, so the
+      // terminal emits a burst of printable keys, not one paste RPC.
+      const payload = `${"0123456789abcdef".repeat(128)}__paste_complete__`;
+      child.write(payload);
+      await waitForFileText(inputFile, "__paste_complete__", 12_000);
+      expect(await readFile(inputFile, "utf8")).toBe(payload);
+      const bracketed = `\x1b[200~${"café 日本語 🚀\n".repeat(128)}__unicode_complete__\x1b[201~`;
+      child.write(bracketed);
+      await waitForFileText(inputFile, "__unicode_complete__\x1b[201~", 12_000);
+      expect(await readFile(inputFile, "utf8")).toBe(payload + bracketed);
+    } catch (error) {
+      const received = await readFile(inputFile, "utf8").catch(() => "");
+      throw new Error(`Paste receiver got ${received.length} characters. ${String(error)}`, { cause: error });
+    } finally {
+      child.kill();
+      await stopFixtureRuntimes(paths, join(workspaceRoot, "runtime-cache"));
+      await rm(workspaceRoot, { recursive: true, force: true });
+    }
+  }, 45_000);
+
   test("approves the reviewed Fury plan through real terminal keys without starting a run", async () => {
     const repoRoot = process.cwd();
     const workspaceRoot = await mkdtemp(join(tmpdir(), "craig-terminal-fury-approval-")).then((value) => realpath(value));

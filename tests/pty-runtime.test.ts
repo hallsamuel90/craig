@@ -103,6 +103,7 @@ describe("PTY runtime", () => {
 
   test("maps Craig terminal-mode keys to PTY input and reserves ctrl+]", () => {
     expect(mapKeyToPtyInput("a")).toBe("a");
+    expect(mapKeyToPtyInput("🚀")).toBe("🚀");
     expect(mapKeyToPtyInput("ENTER")).toBe("\r");
     expect(mapKeyToPtyInput("SHIFT_ENTER")).toBe("\n");
     expect(mapKeyToPtyInput("BACKSPACE")).toBe("\x7f");

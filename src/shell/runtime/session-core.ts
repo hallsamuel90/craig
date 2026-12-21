@@ -419,7 +419,7 @@ export class PtyRuntime {
 }
 
 export function mapKeyToPtyInput(key: string): string | null {
-  if (key.length === 1) {
+  if ([...key].length === 1) {
     return key;
   }
 
