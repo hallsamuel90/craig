@@ -98,7 +98,7 @@ export class PtyRuntime {
   constructor(options: PtyRuntimeOptions) {
     this.retainExited = options.retainExited ?? false;
     this.directCommand = options.directCommand ?? false;
-    this.shell = options.shell ?? process.env.SHELL ?? "/bin/zsh";
+    this.shell = options.shell ?? process.env.SHELL ?? (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh");
     this.env = options.env ?? process.env;
     this.spawn = options.spawn;
     this.createEmulator = options.createEmulator ?? createTerminalEmulator;

@@ -106,7 +106,8 @@ jobs:
         run: GITHUB_SHA="$(git rev-parse HEAD)" node scripts/binary/release-source.mjs --verify
       - name: Build, audit and smoke on pinned native Debian 12 x64
         env:
-          FULL_GATES: ${{ inputs.release_tag != '' }}
+          # Run source gates in the pinned image on PRs as well as tagged candidates.
+          FULL_GATES: 'true'
         run: |
           image="$(node -p "require('./scripts/binary/toolchain-linux-x64.json').image")"
           docker run --rm --init --platform linux/amd64 \

@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import type * as NodePty from "node-pty";
 
 import { isTerminalDetachKey } from "../src/ui/state.js";
 import { mapKeyToPtyInput, PtyRuntime } from "../src/ui/pty/runtime.js";
@@ -7,6 +8,20 @@ import { createTerminalEmulator as createBackend } from "../src/ui/terminal-emul
 import type { TerminalEmulator, TerminalEmulatorFactory } from "../src/ui/terminal-emulator.js";
 
 describe("PTY runtime", () => {
+  test("uses a platform shell when SHELL is absent and preserves explicit overrides", () => {
+    vi.stubEnv("SHELL", undefined);
+    try {
+      for (const shell of [undefined, "/custom/shell"]) {
+        const spawn = vi.fn<typeof NodePty.spawn>(() => createFakePty());
+        const runtime = new PtyRuntime({ workspaceRoot: "/tmp/craig", ...(shell ? { shell } : {}), spawn });
+        try {
+          runtime.ensureSession("task_1", "task_1:terminal", { columns: 80, rows: 24 });
+          expect(spawn.mock.calls[0]?.[0]).toBe(shell ?? (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh"));
+        } finally { runtime.disposeAll(); }
+      }
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   test("reports backend write failures and disposes the session only once", async () => {
     const pty = createFakePty();
     const backend = createBackend({ columns: 80, rows: 24 }, { onReply: () => {} });
