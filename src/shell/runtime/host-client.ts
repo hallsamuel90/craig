@@ -15,7 +15,7 @@ import { RuntimeTransport, type RuntimeFrame } from "./wire.js";
 
 export interface SessionRoute { taskId: string; tabId: string; sessionId: string; creationId: string; hostId: string; disposed?: boolean }
 export interface LogicalView { viewId: string; proof: string; token?: string }
-interface HostFact extends SessionRoute { pid: number; status: string }
+interface HostFact extends SessionRoute { shellAfterAgent?: boolean; pid: number; status: string }
 
 export class HostClient {
   private transport: RuntimeTransport | undefined;
@@ -83,7 +83,7 @@ export class HostClient {
       throw error;
     });
     const tab = task?.ptyTabs.find((entry) => entry.id === tabId);
-    const launchSpec = task ? { ...spec, env: { ...spec.env, CRAIG_WORKSPACE_ROOT: this.paths.workspaceRoot, CRAIG_TASK_ID: taskId,
+    const launchSpec = task ? { ...spec, returnToShell: tab?.kind === "agent" && !task.furyRunId, env: { ...spec.env, CRAIG_WORKSPACE_ROOT: this.paths.workspaceRoot, CRAIG_TASK_ID: taskId,
       CRAIG_AGENT_TAB_ID: tab?.kind === "agent" ? tabId : "", CRAIG_AGENT_CAPABILITY: tab?.kind === "agent" ? spec.env?.CRAIG_AGENT_CAPABILITY ?? "" : "",
       CRAIG_FURY_RUN_ID: task.furyRunId ?? "", CRAIG_FURY_STEP_ID: task.furyStepId ?? "" } } : spec;
     const capabilityToken = launchSpec.env?.CRAIG_AGENT_CAPABILITY;
@@ -102,10 +102,10 @@ export class HostClient {
   async releaseView(route: SessionRoute, view: LogicalView): Promise<void> { await this.request({ type: "releaseView", ...route, viewId: view.viewId, viewToken: view.token }); }
   async scroll(route: SessionRoute, view: LogicalView, lines: number): Promise<TerminalViewState> { return (await this.request({ type: "scroll", ...route, viewId: view.viewId, viewToken: view.token, lines })).view as TerminalViewState; }
   async getActivitySnapshots(): Promise<PtyActivitySnapshot[]> { await this.refreshInventory(); return this.activities; }
-  async hasRunningSession(tabId: string): Promise<boolean> { await this.refreshInventory(); return this.facts.some((fact) => fact.tabId === tabId && fact.status === "running"); }
+  async hasRunningSession(tabId: string): Promise<boolean> { await this.refreshInventory(); return this.facts.some((fact) => fact.tabId === tabId && fact.status === "running" && !fact.shellAfterAgent); }
   async getRunningAgentCapabilities(): Promise<AgentCapabilitySession[]> {
     await this.refreshInventory(); const sessions: AgentCapabilitySession[] = [];
-    for (const fact of this.facts.filter((entry) => entry.status === "running")) {
+    for (const fact of this.facts.filter((entry) => entry.status === "running" && !entry.shellAfterAgent)) {
       const task = await taskService.getTask(this.paths, fact.taskId).catch(() => null); if (!task) continue;
       const capabilityToken = await getExistingTaskAgentCapability(this.paths, task, fact.tabId);
       if (capabilityToken) sessions.push({ taskId: task.id, agentTabId: fact.tabId, capabilityToken });

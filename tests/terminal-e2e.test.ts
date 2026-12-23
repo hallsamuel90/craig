@@ -30,23 +30,66 @@ function withoutAgentContext(workspaceRoot: string): Record<string, string | und
   return environment;
 }
 
+async function createAgentFixture(ghosttyTerminal: boolean) {
+  const repoRoot = process.cwd();
+  const workspaceRoot = await mkdtemp(join(tmpdir(), "craig-terminal-agent-")).then((value) => realpath(value));
+  const paths = await createCraigState(workspaceRoot, ["task_20260430_02"]);
+  const sourceRepo = join(workspaceRoot, "repo-a");
+  await mkdir(sourceRepo);
+  const timestamp = new Date().toISOString();
+  await writeRepoRecord(workspaceRoot, {
+    id: "repo_a", name: "repo-a", rootPath: sourceRepo, defaultBranch: "main", createdAt: timestamp, updatedAt: timestamp,
+  }, {
+    id: "workspace_repo_a", primaryRepoId: "repo_a", branch: "main", status: "active", linkedRepoIds: [], archivedAt: null, createdAt: timestamp, updatedAt: timestamp,
+  });
+  await writeTaskRecord(workspaceRoot, {
+    id: "task_20260430_02", repoId: "repo_a", workspaceId: "workspace_repo_a", repoRoot: sourceRepo, worktreePath: sourceRepo,
+    selectedPtyTabId: "task_20260430_02:agent",
+  });
+  await configService.save(paths, { previews: { ghosttyTerminal }, runners: { codex: { path: join(workspaceRoot, "codex") } } });
+  await writeLeftPaneTaskUiState(workspaceRoot);
+  return { repoRoot, workspaceRoot, paths, sourceRepo };
+}
+
 describe("Craig terminal mode E2E", () => {
+  test.each([false, true])("Ctrl+C exits the agent into a worktree shell (Ghostty: %s)", async (ghosttyTerminal) => {
+    const { repoRoot, workspaceRoot, paths, sourceRepo } = await createAgentFixture(ghosttyTerminal);
+    const agent = join(workspaceRoot, "codex");
+    await writeFile(agent, `#!/usr/bin/env node
+      process.stdin.setRawMode(true);
+      process.stdin.on("data", chunk => {
+        if (chunk.includes(3)) process.exit(0);
+      });
+      console.log("agent_ready_for_interrupt");
+    `);
+    await chmod(agent, 0o755);
+    const shell = join(workspaceRoot, "test-shell");
+    await writeFile(shell, '#!/bin/sh\nexport PS1="shell_ready> "\nexec /bin/sh -i\n', { mode: 0o755 });
+    const output = new PtyOutputBuffer();
+    const child = spawn(resolveTestTsxBin(repoRoot), [resolve(repoRoot, "src/cli.ts"), "--workspace-root", workspaceRoot], {
+      cwd: workspaceRoot, cols: 120, rows: 36,
+      env: { ...withoutAgentContext(workspaceRoot), CI: "", TERM: "xterm-256color", SHELL: shell, PATH: `${workspaceRoot}:${process.env.PATH ?? ""}` },
+    });
+    output.connect(child);
+    try {
+      await output.waitFor("> Resume workspace", 15_000); child.write("\r");
+      await output.waitFor("test task"); child.write("\r");
+      await output.waitFor("agent_ready_for_interrupt");
+      child.write("\x03");
+      await output.waitFor("shell_ready>");
+      child.write("pwd > shell-cwd\r");
+      await waitForFileText(join(sourceRepo, "shell-cwd"), sourceRepo, 5000);
+      child.write("exit\r");
+      await output.waitFor("[process exited 0]");
+    } finally {
+      child.kill();
+      await stopFixtureRuntimes(paths, join(workspaceRoot, "runtime-cache"));
+      await rm(workspaceRoot, { recursive: true, force: true });
+    }
+  }, 45_000);
+
   test.each([false, true])("pastes a large input burst without truncation (Ghostty: %s)", async (ghosttyTerminal) => {
-    const repoRoot = process.cwd();
-    const workspaceRoot = await mkdtemp(join(tmpdir(), "craig-terminal-paste-")).then((value) => realpath(value));
-    const paths = await createCraigState(workspaceRoot, ["task_20260430_02"]);
-    const sourceRepo = join(workspaceRoot, "repo-a");
-    await mkdir(sourceRepo);
-    const timestamp = new Date().toISOString();
-    await writeRepoRecord(workspaceRoot, {
-      id: "repo_a", name: "repo-a", rootPath: sourceRepo, defaultBranch: "main", createdAt: timestamp, updatedAt: timestamp,
-    }, {
-      id: "workspace_repo_a", primaryRepoId: "repo_a", branch: "main", status: "active", linkedRepoIds: [], archivedAt: null, createdAt: timestamp, updatedAt: timestamp,
-    });
-    await writeTaskRecord(workspaceRoot, {
-      id: "task_20260430_02", repoId: "repo_a", workspaceId: "workspace_repo_a", repoRoot: sourceRepo, worktreePath: sourceRepo,
-      selectedPtyTabId: "task_20260430_02:agent",
-    });
+    const { repoRoot, workspaceRoot, paths } = await createAgentFixture(ghosttyTerminal);
     const inputFile = join(workspaceRoot, "received-input");
     const agent = join(workspaceRoot, "codex");
     await writeFile(agent, `#!/usr/bin/env node
@@ -62,8 +105,7 @@ describe("Craig terminal mode E2E", () => {
       process.stdin.resume();
     `);
     await chmod(agent, 0o755);
-    await configService.save(paths, { previews: { ghosttyTerminal }, runners: { codex: { path: agent } } });
-    await writeLeftPaneTaskUiState(workspaceRoot);
+
     const output = new PtyOutputBuffer();
     const child = spawn(resolveTestTsxBin(repoRoot), [resolve(repoRoot, "src/cli.ts"), "--workspace-root", workspaceRoot], {
       cwd: workspaceRoot, cols: 120, rows: 36,

@@ -352,6 +352,36 @@ describe("PTY runtime", () => {
     expect(terminalPty.writes).toEqual([]);
   });
 
+  test("a worktree shell accepts user input but cannot receive automated agent prompts", () => {
+    const agent = createFakePty();
+    const shell = createFakePty();
+    const spawn = vi.fn().mockReturnValueOnce(agent).mockReturnValueOnce(shell);
+    const runtime = new PtyRuntime({ workspaceRoot: "/tmp", directCommand: true, shell: "/bin/sh", spawn });
+    try {
+      runtime.ensureSession("task", "agent", { columns: 80, rows: 24 }, {
+        cwd: "/tmp", command: [process.execPath], returnToShell: true,
+        env: { CRAIG_AGENT_CAPABILITY: "token", CRAIG_AGENT_TAB_ID: "agent", CRAIG_TASK_ID: "task" },
+      });
+      runtime.resize({ columns: 112, rows: 32 });
+      agent.emitExit(0);
+      expect(spawn).toHaveBeenLastCalledWith("/bin/sh", ["-l"], expect.objectContaining({ cwd: "/tmp", cols: 112, rows: 32 }));
+      const env = spawn.mock.calls[1]![2].env;
+      expect(env.CRAIG_TASK_ID).toBe("task");
+      expect(env.CRAIG_AGENT_CAPABILITY).toBeUndefined();
+      expect(env.CRAIG_AGENT_TAB_ID).toBeUndefined();
+      expect(runtime.hasRunningSession("agent")).toBe(false);
+      expect(runtime.getRunningAgentCapabilities()).toEqual([]);
+      expect(runtime.getActivitySnapshots()[0]).toMatchObject({ sessionState: "exited", exitCode: 0 });
+      expect(() => runtime.writeToSession("agent", "queued prompt\r")).toThrow("not running");
+      runtime.writeToSession("agent", "pwd", true);
+      runtime.writeKey("ENTER");
+      expect(shell.writes).toEqual(["pwd", "\r"]);
+      shell.emitExit(0);
+      expect(runtime.getViewState("agent").status).toBe("exited");
+      expect(spawn).toHaveBeenCalledTimes(2);
+    } finally { runtime.disposeAll(); }
+  });
+
   test("restarts an exited PTY session when the task is reattached", async () => {
     const firstPty = createFakePty();
     const secondPty = createFakePty();

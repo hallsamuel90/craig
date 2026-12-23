@@ -13,6 +13,7 @@ export interface PtySessionSpec {
   cwd: string;
   command: string[];
   env?: Record<string, string | undefined>;
+  returnToShell?: boolean;
   terminalBackend?: "xterm" | "ghostty";
 }
 
@@ -52,6 +53,7 @@ interface PtySession {
   lastActivityAt: number;
   exitCode: number | null;
   disposed: boolean;
+  shellAfterAgent?: boolean;
 }
 
 const require = createRequire(import.meta.url);
@@ -144,8 +146,8 @@ export class PtyRuntime {
     return this.getViewState(tabId);
   }
 
-  getProcessFacts(): Array<{ taskId: string; sessionId: string; pid: number; status: TerminalStatus }> {
-    return [...this.sessions.values()].map((session) => ({ taskId: session.taskId, sessionId: session.tabId, pid: session.pty.pid, status: session.status }));
+  getProcessFacts(): Array<{ taskId: string; sessionId: string; pid: number; status: TerminalStatus; shellAfterAgent?: boolean }> {
+    return [...this.sessions.values()].map((session) => ({ taskId: session.taskId, sessionId: session.tabId, pid: session.pty.pid, status: session.status, ...(session.shellAfterAgent ? { shellAfterAgent: true } : {}) }));
   }
 
   write(input: string): void {
@@ -175,12 +177,14 @@ export class PtyRuntime {
   }
 
   hasRunningSession(tabId: string): boolean {
-    return this.sessions.get(tabId)?.status === "running";
+    const session = this.sessions.get(tabId);
+    return session?.status === "running" && !session.shellAfterAgent;
   }
 
-  writeToSession(tabId: string, input: string): void {
+  writeToSession(tabId: string, input: string, interactive = false): void {
     const session = this.sessions.get(tabId);
-    if (!session || session.status !== "running") {
+    // Check at the final write, even if the agent exited after admission.
+    if (!session || session.status !== "running" || (session.shellAfterAgent && !interactive)) {
       throw new Error(`Agent tab ${tabId} is not running.`);
     }
     session.pty.write(input);
@@ -329,25 +333,61 @@ export class PtyRuntime {
       disposed: false,
     };
 
+    const returnToShell = this.directCommand && spec.returnToShell && spec.command.length > 0;
+    const openShell = () => {
+      // Use a fresh PTY so buffered agent input cannot reach the shell.
+      const shellEnv = toPtyEnv(env);
+      delete shellEnv.CRAIG_AGENT_CAPABILITY;
+      delete shellEnv.CRAIG_AGENT_TAB_ID;
+      pty = spawn(this.shell, ["-l"], {
+        name: "xterm-256color",
+        cols: session.pty.cols,
+        rows: session.pty.rows,
+        cwd: spec.cwd,
+        env: shellEnv,
+      });
+      return pty;
+    };
+    this.listenToProcess(session, returnToShell ? openShell : undefined);
+    return session;
+  }
+
+  private listenToProcess(session: PtySession, openShell?: () => NodePty.IPty): void {
+    const child = session.pty;
     session.disposables.push(
-      pty.onData((chunk) => {
-        if (session.disposed) return;
+      child.onData((chunk) => {
+        if (session.disposed || session.pty !== child) return;
         this.touchActivity(session);
         this.writeOutput(session, chunk);
       }),
-    );
-    session.disposables.push(
-      pty.onExit((event) => {
-        if (session.disposed) return;
-        session.status = "exited";
-        session.exitCode = event.exitCode;
+      child.onExit((event) => {
+        if (session.disposed || session.pty !== child) return;
         session.lastActivityAt = Date.now();
+        session.exitCode = event.exitCode;
+        if (openShell && event.exitCode === 0 && !event.signal) {
+          try {
+            session.pty = openShell();
+          } catch (error) {
+            session.status = "failed";
+            session.error = error instanceof Error ? error.message : String(error);
+            this.notifyActivity(session);
+            this.writeOutput(session, "\r\n[unable to start worktree shell]");
+            return;
+          }
+          session.shellAfterAgent = true;
+          for (const subscription of session.disposables.splice(0)) subscription.dispose();
+          // Keep the emulator, scrollback and view leases. Restore the main
+          // screen, ordinary paste, cursor visibility and default attributes.
+          this.writeOutput(session, "\x1b[?1049l\x1b[?2004l\x1b[?25h\x1b[0m\r\n");
+          this.listenToProcess(session);
+          this.notifyActivity(session);
+          return;
+        }
+        session.status = "exited";
         this.notifyActivity(session);
         this.writeOutput(session, `\r\n[process exited ${event.exitCode}]`);
       }),
     );
-
-    return session;
   }
 
   private writeOutput(session: PtySession, chunk: string): void {
@@ -410,7 +450,7 @@ export class PtyRuntime {
     return {
       taskId: session.taskId,
       tabId: session.tabId,
-      sessionState: session.status === "failed" ? "failed" : session.status === "exited" ? "exited" : "running",
+      sessionState: session.status === "failed" ? "failed" : session.status === "exited" || session.shellAfterAgent ? "exited" : "running",
       lastActivityAt: session.lastActivityAt,
       exitCode: session.exitCode,
       error: session.error,
