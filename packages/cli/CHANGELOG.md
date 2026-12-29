@@ -1,5 +1,11 @@
 # craig-cli
 
+## 0.23.7
+
+### Patch Changes
+
+- 5317863: Return to an interactive shell in the task worktree when an agent exits cleanly. Keep the same tab and scrollback, and prevent queued agent prompts from reaching the shell.
+
 ## 0.23.6
 
 ### Patch Changes
