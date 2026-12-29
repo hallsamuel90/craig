@@ -12,9 +12,11 @@ vi.mock("../src/shell/pty-daemon-orchestration.js", () => ({
   wakeOrchestrationSupervisor: vi.fn(async () => true),
 }));
 
+import * as eventLock from "../src/domain/orchestration/adapters/event-lock.js";
 import { configService } from "../src/domain/config/index.js";
 import { taskService } from "../src/domain/task/index.js";
 import {
+  readAllEvents,
   listPromptCommands,
   promptCommandService,
   listFuryReviews,
@@ -58,6 +60,57 @@ afterEach(async () => {
 });
 
 describe("durable fury runtime", () => {
+  test("upgrades completed runs once and leaves the journal idle across supervisor restarts", async () => {
+    const fixture = await setup();
+    const { paths } = fixture;
+    const { started } = await start(fixture);
+    await completeAndReconcile(paths, started.run.id, "inspect", { findings: [] }, human);
+    const [review] = await listFuryReviews(paths);
+    await actOnReview(paths, review!.id, "approve", "Done", human);
+    await reconcileFuryRuns(paths);
+    await reconcileFuryRuns(paths);
+    expect((await readFuryRun(paths, started.run.id)).state).toBe("succeeded");
+    await configService.save(paths, { previews: { agentOrchestration: false } });
+
+    // Simulate an older workspace with a populated journal but no Fury checkpoint.
+    const checkpoint = path.join(paths.orchestrationDir, "fury-event-reconciliation.json");
+    await rm(checkpoint);
+    const before = await readAllEvents(paths);
+    const lock = vi.spyOn(eventLock, "withEventJournalLock");
+    try {
+      await reconcileFuryRuns(paths);
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(await readAllEvents(paths)).toEqual(before);
+      const runtime = { getActivitySnapshots: () => [], hasRunningSession: () => false, writeToSession: vi.fn() };
+      await new OrchestrationSupervisor(paths, runtime).wake();
+      lock.mockClear();
+      const restarted = new OrchestrationSupervisor(paths, runtime);
+      await restarted.wake();
+      await restarted.wake();
+      expect(lock).not.toHaveBeenCalled();
+      expect(runtime.writeToSession).not.toHaveBeenCalled();
+    } finally {
+      lock.mockRestore();
+    }
+  });
+
+  test("repairs a missing terminal event before checkpointing and still retries cleanup", async () => {
+    const fixture = await setup();
+    const { paths } = fixture;
+    const { started } = await start(fixture);
+    // Simulate a crash between persisting the cancellation and appending its event.
+    const now = new Date().toISOString();
+    await mutateFuryRun(paths, started.run.id, (run) => ({
+      ...run, state: "cancelled", stateChangedAt: now, completedAt: now, updatedAt: now, cleanupPending: true,
+    }));
+    const cancellations = async () => (await readAllEvents(paths)).filter((item) => item.type === "fury.run.cancelled");
+    expect(await cancellations()).toHaveLength(0);
+    await reconcileFuryRuns(paths);
+    await reconcileFuryRuns(paths);
+    expect(await cancellations()).toHaveLength(1);
+    expect((await readFuryRun(paths, started.run.id)).cleanupPending).toBe(false);
+  });
+
   test("refuses approval when the reviewed plan hash does not match", async () => {
     const fixture = await setup();
     const { plan } = await createPlan(fixture.paths, fixture.file, { task_id: "task_root" }, "task_root", human);
