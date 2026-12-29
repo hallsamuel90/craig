@@ -1,5 +1,11 @@
 # craig-cli
 
+## 0.23.8
+
+### Patch Changes
+
+- cd04dcf: Reduce idle control service CPU usage by remembering which Fury events have already been recorded. Existing workspaces build this checkpoint automatically on first use.
+
 ## 0.23.7
 
 ### Patch Changes
