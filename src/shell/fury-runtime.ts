@@ -7,6 +7,7 @@ import { configService } from "../domain/config/index.js";
 import { CraigError } from "../domain/error/index.js";
 import {
   appendEvent,
+  type CraigEventInput,
   approveFuryPlan,
   authorizeCapability,
   createFuryPlan,
@@ -50,6 +51,7 @@ import {
 import { taskService } from "../domain/task/index.js";
 import type { CraigPaths } from "../state/craig-paths.js";
 import { cancelTaskTreeAndSessions, createChildTaskAndSession } from "./delegation.js";
+import { createFuryAuditWriter } from "./fury-audit.js";
 import { wakeOrchestrationSupervisor } from "./pty-daemon-orchestration.js";
 
 const SYSTEM_ACTOR = { type: "system" as const, component: "orchestration-supervisor" as const };
@@ -216,9 +218,18 @@ export async function reconcileFuryRuns(
 ): Promise<void> {
   const config = await configService.load(paths);
   const allowScheduling = configService.previews.isEnabled(config, "agentOrchestration");
-  for (const run of await listFuryRuns(paths)) {
-    await reconcileFuryRun(paths, run.id, { ...options, allowScheduling });
+  const runs = await listFuryRuns(paths);
+  if (!runs.length) return;
+  const audit = await createFuryAuditWriter(paths);
+  for (const run of runs) {
+    // Terminal runs cannot resume. Use the listed snapshot unless cleanup still needs work.
+    if (isTerminalRun(run) && !run.cleanupPending) {
+      await reconcileFuryAudit(paths, run, audit.record);
+    } else {
+      await reconcileRun(paths, run.id, { ...options, allowScheduling }, audit.record);
+    }
   }
+  await audit.save();
 }
 
 export async function reconcileFuryRun(
@@ -226,9 +237,20 @@ export async function reconcileFuryRun(
   runId: string,
   options: FuryReconcileOptions = {},
 ): Promise<void> {
+  const audit = await createFuryAuditWriter(paths);
+  await reconcileRun(paths, runId, options, audit.record);
+  await audit.save();
+}
+
+async function reconcileRun(
+  paths: CraigPaths,
+  runId: string,
+  options: FuryReconcileOptions,
+  record: FuryAuditWriter["record"],
+): Promise<void> {
   const allowScheduling = options.allowScheduling ?? configService.previews.isEnabled(await configService.load(paths), "agentOrchestration");
   let run = await readFuryRun(paths, runId);
-  await reconcileFuryAudit(paths, run);
+  await reconcileFuryAudit(paths, run, record);
   if (isTerminalRun(run)) {
     if (run.cleanupPending) await cleanupFuryRun(paths, run);
     return;
@@ -711,6 +733,10 @@ function finishTimedOut(run: FuryRun): FuryRun {
   ])) };
 }
 async function event(paths: CraigPaths, run: FuryRun, stepId: string | null, type: string, actor: CraigActor, data: unknown): Promise<void> {
+  await appendEvent(paths, furyEvent(run, stepId, type, actor, data));
+}
+
+function furyEvent(run: FuryRun, stepId: string | null, type: string, actor: CraigActor, data: unknown): CraigEventInput & { id: string } {
   const round = isObject(data) && Number.isInteger(data.round) ? `:round-${String(data.round)}` : "";
   const step = stepId ? run.stepRuns[stepId] : null;
   const occurrenceKey = type === "fury.run.created" ? run.createdAt
@@ -719,7 +745,7 @@ async function event(paths: CraigPaths, run: FuryRun, stepId: string | null, typ
         : type === "fury.step.dispatched" ? `${step?.taskId ?? "task"}:${step?.commandId ?? "launch"}`
           : type.startsWith("fury.step.") ? step?.completedAt
             : round || run.updatedAt;
-  await appendEvent(paths, {
+  return {
     id: `${run.id}:${stepId ?? "run"}:${type}:${occurrenceKey ?? "unknown"}${round}`,
     furyRunId: run.id,
     furyStepId: stepId,
@@ -728,26 +754,31 @@ async function event(paths: CraigPaths, run: FuryRun, stepId: string | null, typ
     occurredAt: typeof occurrenceKey === "string" && Number.isFinite(Date.parse(occurrenceKey)) ? occurrenceKey : run.updatedAt,
     actor,
     data,
-  });
+  };
 }
-async function reconcileFuryAudit(paths: CraigPaths, run: FuryRun): Promise<void> {
-  await event(paths, run, null, "fury.run.created", run.actor, { state: "pending" });
-  if (run.state !== "pending") await event(paths, run, null, `fury.run.${run.state}`, SYSTEM_ACTOR, { state: run.state });
+
+type FuryAuditWriter = Awaited<ReturnType<typeof createFuryAuditWriter>>;
+
+async function reconcileFuryAudit(paths: CraigPaths, run: FuryRun, record: FuryAuditWriter["record"]): Promise<void> {
+  const ensure = (stepId: string | null, type: string, actor: CraigActor, data: unknown) =>
+    record(furyEvent(run, stepId, type, actor, data));
+  await ensure(null, "fury.run.created", run.actor, { state: "pending" });
+  if (run.state !== "pending") await ensure(null, `fury.run.${run.state}`, SYSTEM_ACTOR, { state: run.state });
   for (const step of Object.values(run.stepRuns)) {
-    if (step.startedAt) await event(paths, run, step.id, "fury.step.started", SYSTEM_ACTOR, {});
-    if (step.taskId) await event(paths, run, step.id, "fury.step.dispatched", SYSTEM_ACTOR, {
+    if (step.startedAt) await ensure(step.id, "fury.step.started", SYSTEM_ACTOR, {});
+    if (step.taskId) await ensure(step.id, "fury.step.dispatched", SYSTEM_ACTOR, {
       taskId: step.taskId, agentTabId: step.agentTabId, commandId: step.commandId,
     });
     if (["succeeded", "failed", "timed_out", "cancelled"].includes(step.state)) {
-      await event(paths, run, step.id, `fury.step.${step.state}`, step.completedBy ?? SYSTEM_ACTOR, { reason: step.error });
+      await ensure(step.id, `fury.step.${step.state}`, step.completedBy ?? SYSTEM_ACTOR, { reason: step.error });
     }
     if (!step.reviewId) continue;
     const review = await readFuryReview(paths, step.reviewId);
-    await event(paths, run, step.id, "fury.review.requested", SYSTEM_ACTOR, {
+    await ensure(step.id, "fury.review.requested", SYSTEM_ACTOR, {
       reviewId: review.id, title: review.title,
     });
     for (const decision of review.history) {
-      await event(paths, run, step.id, `fury.review.${decision.action}`, decision.actor, {
+      await ensure(step.id, `fury.review.${decision.action}`, decision.actor, {
         reviewId: review.id, round: decision.round, feedbackCommandId: decision.feedbackCommandId,
       });
     }
