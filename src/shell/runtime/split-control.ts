@@ -201,7 +201,7 @@ export async function serveSplitControl(paths: CraigPaths, record: RuntimeRecord
       case "write": case "writeKey": {
         if (!state.attached) throw new Error("No attached session; input was not accepted.");
         if (frame.type === "writeKey") await host.request({ type: "writeKey", ...state.attached, key: frame.key });
-        else if (typeof frame.input === "string") await host.writeToSession(state.attached.tabId, frame.input); return {};
+        else if (typeof frame.input === "string") await host.request({ type: "write", ...state.attached, input: frame.input, interactive: true }); return {};
       }
       case "resize": { if (!state.attached) return { view: idle() }; await host.request({ type: "resize", ...state.attached, size: frame.size }); return { view: await host.snapshot(state.attached, state.views.get(state.attached.tabId)) }; }
       case "scrollViewport": {
